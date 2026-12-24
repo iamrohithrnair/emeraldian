@@ -60,21 +60,36 @@ pub fn notice() -> Option<String> {
     let dir = dirs::cache_dir()?.join("emeraldian");
     let path = dir.join("latest-release");
     let tag = cached_tag(&path).or_else(|| {
-        let release = latest(Duration::from_secs(4)).ok()?;
+        // Keep DNS, TLS and HTTP buffers out of the long-lived TUI process.
+        let output = Command::new(env::current_exe().ok()?)
+            .args(["update", "--check"])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let tag = String::from_utf8(output.stdout).ok()?.trim().to_owned();
         if fs::create_dir_all(&dir).is_ok()
             && let Ok(tmp) = tempfile::NamedTempFile::new_in(&dir)
-            && fs::write(tmp.path(), &release.tag_name).is_ok()
+            && fs::write(tmp.path(), &tag).is_ok()
         {
             let _ = tmp.persist(&path);
         }
-        Some(release.tag_name)
+        Some(tag)
     })?;
     newer(&tag).ok()?.map(|v| format!("↑ {v} available "))
 }
 
-pub fn run() -> Result<()> {
-    let release = latest(Duration::from_secs(15)).context("could not check GitHub for updates")?;
-    let Some(version) = newer(&release.tag_name)? else {
+pub fn run(check_only: bool) -> Result<()> {
+    let timeout = if check_only { 4 } else { 15 };
+    let release =
+        latest(Duration::from_secs(timeout)).context("could not check GitHub for updates")?;
+    let available = newer(&release.tag_name)?;
+    if check_only {
+        println!("{}", release.tag_name);
+        return Ok(());
+    }
+    let Some(version) = available else {
         println!("emeraldian {CURRENT} is up to date.");
         return Ok(());
     };

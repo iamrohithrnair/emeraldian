@@ -35,6 +35,7 @@ pub enum Command {
     Run,
     ListVaults,
     Update,
+    CheckUpdate,
     Help,
     Version,
 }
@@ -49,8 +50,9 @@ pub fn parse(args: &[String]) -> Result<Args, ParseError> {
     if args.first().is_some_and(|arg| arg == "update") {
         parsed.command = match &args[1..] {
             [] => Command::Update,
+            [flag] if flag == "--check" => Command::CheckUpdate,
             [flag] if matches!(flag.as_str(), "-h" | "--help") => Command::Help,
-            _ => return Err(ParseError("update takes no arguments".into())),
+            _ => return Err(ParseError("expected update or update --check".into())),
         };
         return Ok(parsed);
     }
@@ -189,7 +191,8 @@ emeraldian — a terminal UI for your Obsidian vault
 
 USAGE:
     emeraldian [PATH] [OPTIONS]
-    emeraldian update      Install the latest stable release
+    emeraldian update          Install the latest stable release
+    emeraldian update --check  Print the latest stable release tag
     emeraldian 'obsidian://open?vault=Notes&file=Ideas'
 
 ARGS:
@@ -230,6 +233,10 @@ mod tests {
         assert_eq!(
             parse_args(&["update", "--help"]).unwrap().command,
             Command::Help
+        );
+        assert_eq!(
+            parse_args(&["update", "--check"]).unwrap().command,
+            Command::CheckUpdate
         );
         assert!(parse_args(&["update", "extra"]).is_err());
         assert_eq!(parse_args(&["./update"]).unwrap().command, Command::Run);

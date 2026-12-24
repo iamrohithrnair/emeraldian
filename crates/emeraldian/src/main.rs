@@ -68,8 +68,8 @@ fn main() -> io::Result<()> {
             return Ok(());
         }
         Command::ListVaults => return list_vaults(),
-        Command::Update => {
-            if let Err(err) = update::run() {
+        Command::Update | Command::CheckUpdate => {
+            if let Err(err) = update::run(args.command == Command::CheckUpdate) {
                 eprintln!("emeraldian: {err:#}");
                 std::process::exit(1);
             }

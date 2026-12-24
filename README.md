@@ -81,6 +81,7 @@ From 0.10.4 onwards, quit Emeraldian and run this in your terminal:
 emeraldian update
 ```
 
+Run `emeraldian update --check` to print the latest release tag without installing it.
 Homebrew and Cargo installs use their package manager. Standalone installs
 check the GitHub release archive against its SHA-256 digest and test the
 new executable before replacing the old one. No vault is needed.
