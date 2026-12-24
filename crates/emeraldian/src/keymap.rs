@@ -37,6 +37,8 @@ const ACTIONS: &[(&str, Action)] = &[
     ("close_tab", Action::CloseTab),
     ("reopen_closed_tab", Action::ReopenClosedTab),
     ("next_tab", Action::NextTab),
+    ("move_tab_left", Action::MoveTab(-1)),
+    ("move_tab_right", Action::MoveTab(1)),
     ("previous_tab", Action::PreviousTab),
     ("rename_note", Action::RenameNote),
     ("open_theme_picker", Action::OpenThemePicker),

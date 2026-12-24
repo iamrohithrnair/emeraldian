@@ -254,6 +254,8 @@ pub enum Action {
     CloseTab,
     NextTab,
     PreviousTab,
+    SelectTab(usize),
+    MoveTab(isize),
 
     // Views
     ToggleMode,
@@ -460,7 +462,9 @@ pub struct App {
     /// exists for, expressed as a field because the crate forbids the `unsafe`
     /// that setting an environment variable now needs.
     pub config_dir: Option<PathBuf>,
-    /// Just the note on screen, the sidebars hidden: `F8`.
+    /// The terminal can distinguish Ctrl+digits from legacy control bytes.
+    pub enhanced_keyboard: bool,
+    /// Just the note or assistant on screen, the sidebars hidden: `F8`.
     ///
     /// Kept apart from the `show_*` settings rather than switching them off,
     /// so leaving it puts back exactly what was there, and saving settings
@@ -536,6 +540,7 @@ impl App {
             vim: crate::vim::Vim::default(),
             keymap: crate::keymap::Keymap::new(&config.keys),
             config_dir: None,
+            enhanced_keyboard: false,
             focus_mode: false,
             indexing: None,
             quit: false,
@@ -872,7 +877,14 @@ impl App {
         let count = self.tabs.len() as isize;
         let current = self.active_tab.unwrap_or(0) as isize;
         let next = (current + delta).rem_euclid(count);
-        self.active_tab = Some(next as usize);
+        self.select_tab(next as usize);
+    }
+
+    pub fn select_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.active_tab = Some(index);
         self.side_selected = 0;
         self.vim.reset();
     }

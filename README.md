@@ -138,17 +138,19 @@ full list in the app.
 | `Ctrl+E` | Toggle reading / editing |
 | `Ctrl+N` / `Ctrl+D` | New note / today's daily note |
 | `Ctrl+G` / `Ctrl+Shift+G` | Graph / local graph |
-| `Ctrl+L` | Assistant panel |
+| `Ctrl+L` | Toggle the assistant. It stacks below the note on narrow screens. |
 | `Ctrl+\` / `Ctrl+]` | Toggle the sidebars (hard to type on some layouts — [remap them](#configuration)) |
 | `Tab` / `Shift+Tab` | Move between panes (`Esc` first while typing in a note) |
 | `hjkl`, `g`, `G` | Move within a pane |
 | `Enter` | Open / follow a link |
 | `Alt+←` / `Alt+→` | Back / forward through the notes you've visited |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab, as do `Ctrl+PgDn` / `Ctrl+PgUp` |
+| `Ctrl+1` through `Ctrl+9` | Select a tab by position. Legacy terminals reserve `Ctrl+4` and `Ctrl+5` for sidebar shortcuts. |
+| `Ctrl+Shift+PgUp` / `Ctrl+Shift+PgDn` | Move the current tab left / right |
 | `Ctrl+Shift+T` | Reopen the last tab closed |
 | `F3` / `F4` | Close the tab (`Ctrl+F4` too) / vim mode on / off |
 | `F5` / `Ctrl+R` | Reload the vault from disk |
-| `F8` | Focus mode: the note alone, across 90% of the screen, with the sidebars hidden |
+| `F8` | Focus the active assistant or centre the note with sidebars hidden |
 | `h` / `l`, `0` / `$` | While reading, pan a table, code block or diagram too wide for the pane; `‹` and `›` mark the edges with more beyond |
 | `y` / `Y` | While reading, copy the diagram nearest the top of the pane as a picture / as text |
 
@@ -628,7 +630,7 @@ file as it was.
 
 The names are `open_palette`, `open_switcher`, `open_search`, `find_in_note`,
 `new_note`, `save`, `daily_note`, `toggle_mode`, `close_tab`,
-`reopen_closed_tab`, `next_tab`, `previous_tab`, `rename_note`,
+`reopen_closed_tab`, `next_tab`, `previous_tab`, `move_tab_left`, `move_tab_right`, `rename_note`,
 `open_theme_picker`, `toggle_chat`, `cycle_side_panel`, `toggle_focus_mode`,
 `toggle_left_sidebar`, `toggle_right_sidebar`, `open_graph`, `open_local_graph`,
 `refresh`, `back`, `forward`, `toggle_vim_mode` and `quit`.

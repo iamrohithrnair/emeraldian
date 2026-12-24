@@ -85,7 +85,7 @@ pub fn handle(app: &mut App, key: KeyEvent) {
         ..key
     };
     if app.modal.is_none()
-        && let Some(action) = app.keymap.action_for(&normalize_legacy_ctrl(as_ctrl))
+        && let Some(action) = app.keymap.action_for(&normalize_legacy_ctrl(app, as_ctrl))
     {
         dispatch(app, action);
         return;
@@ -132,7 +132,7 @@ fn route(app: &mut App, key: KeyEvent, command: bool) {
     // chose them, and ahead of vim is the only place a chord like `Alt+E` can
     // stand: Normal mode would otherwise read it as a plain `e`. Matched as
     // pressed, so a chord chosen with both `Ctrl` and `Alt` still works.
-    if let Some(action) = app.keymap.action_for(&normalize_legacy_ctrl(key)) {
+    if let Some(action) = app.keymap.action_for(&normalize_legacy_ctrl(app, key)) {
         dispatch(app, action);
         return;
     }
@@ -166,7 +166,7 @@ fn route(app: &mut App, key: KeyEvent, command: bool) {
     );
     let clipboard = matches!(key.code, KeyCode::Char('c' | 'C' | 'x' | 'X' | 'v' | 'V'));
     if app.config.editor.vim && app.view == View::Notes && (!command || (visual && clipboard)) {
-        let key = normalize_legacy_ctrl(key);
+        let key = normalize_legacy_ctrl(app, key);
         if !crate::vim::is_typing(app) && crate::vim::navigation(app, key) {
             return;
         }
@@ -305,10 +305,9 @@ fn altgr_as_text(key: KeyEvent) -> KeyEvent {
 /// digits `4`–`7` — so a binding written as `Ctrl+]` can never match, which is
 /// exactly what left both sidebar toggles dead.
 ///
-/// Nothing binds `Ctrl` with a digit, and modals are dispatched before the
-/// global map, so no typed input passes through here.
-fn normalize_legacy_ctrl(key: KeyEvent) -> KeyEvent {
-    if !key.modifiers.contains(KeyModifiers::CONTROL) {
+/// Enhanced terminals report the actual digit and punctuation separately.
+fn normalize_legacy_ctrl(app: &App, key: KeyEvent) -> KeyEvent {
+    if app.enhanced_keyboard || !key.modifiers.contains(KeyModifiers::CONTROL) {
         return key;
     }
     let code = match key.code {
@@ -321,7 +320,7 @@ fn normalize_legacy_ctrl(key: KeyEvent) -> KeyEvent {
 
 /// Bindings that work everywhere. Returns whether the key was consumed.
 fn handle_global(app: &mut App, key: KeyEvent) -> bool {
-    let key = normalize_legacy_ctrl(key);
+    let key = normalize_legacy_ctrl(app, key);
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -355,6 +354,11 @@ fn handle_global(app: &mut App, key: KeyEvent) -> bool {
         (true, false, KeyCode::Tab) => Some(Action::NextTab),
         // Browsers' and editors' other tab keys, and the only ones that reach
         // the app from a terminal that keeps `Ctrl+Tab` for itself.
+        (true, false, KeyCode::Char(digit @ '1'..='9')) if !alt => {
+            Some(Action::SelectTab((digit as u8 - b'1') as usize))
+        }
+        (true, true, KeyCode::PageUp) => Some(Action::MoveTab(-1)),
+        (true, true, KeyCode::PageDown) => Some(Action::MoveTab(1)),
         (true, _, KeyCode::PageUp) => Some(Action::PreviousTab),
         (true, _, KeyCode::PageDown) => Some(Action::NextTab),
         (_, _, KeyCode::F(5)) => Some(Action::Refresh),
@@ -458,6 +462,9 @@ fn typing_in_note(app: &App) -> bool {
 }
 
 pub fn cycle_focus(app: &mut App, delta: isize) {
+    if app.focus_mode {
+        return;
+    }
     let mut order = vec![Focus::Explorer];
     order.push(if app.view == View::Graph {
         Focus::Graph
@@ -472,13 +479,6 @@ pub fn cycle_focus(app: &mut App, delta: isize) {
     }
     if !app.config.ui.show_left_sidebar {
         order.retain(|f| *f != Focus::Explorer);
-    }
-    // Focus mode shows nothing but the note, so there is nowhere to move to.
-    if app.focus_mode {
-        order.retain(|f| matches!(f, Focus::Note | Focus::Graph));
-    }
-    if order.is_empty() {
-        return;
     }
 
     let current = order.iter().position(|f| *f == app.focus).unwrap_or(0) as isize;
@@ -946,54 +946,57 @@ fn move_in_editor(app: &mut App, code: KeyCode, extend: bool) {
 }
 
 fn handle_sidebar(app: &mut App, key: KeyEvent) {
-    let targets = sidebar_targets(app);
-
     match key.code {
         KeyCode::Char('j') | KeyCode::Down => {
-            app.side_selected = (app.side_selected + 1).min(targets.len().saturating_sub(1));
+            app.side_selected =
+                (app.side_selected + 1).min(sidebar_targets(app).len().saturating_sub(1));
         }
         KeyCode::Char('k') | KeyCode::Up => {
             app.side_selected = app.side_selected.saturating_sub(1);
         }
         KeyCode::Char('g') | KeyCode::Home => app.side_selected = 0,
         KeyCode::Char('G') | KeyCode::End => {
-            app.side_selected = targets.len().saturating_sub(1);
+            app.side_selected = sidebar_targets(app).len().saturating_sub(1);
         }
         KeyCode::Tab if key.modifiers.is_empty() => dispatch(app, Action::CycleSidePanel),
-        KeyCode::Enter => match targets.get(app.side_selected).cloned() {
-            Some(SidebarTarget::Heading(line)) => {
-                // Jumping to a heading scrolls the reading view and moves the
-                // editor's cursor, whichever mode is active.
-                //
-                // The outline names a line in the file, but the reading view
-                // scrolls by rendered rows — prose wraps, headings gain a rule,
-                // a picture takes a dozen rows — so the two have to be
-                // translated through what the last frame actually drew.
-                let row = crate::ui::note::anchor_row(&app.regions.anchors, line);
-                if let Some(tab) = app.active_mut() {
-                    tab.scroll = row;
-                }
-                if let Some(editor) = app.editor_mut() {
-                    editor.goto(line, 0);
-                }
-                app.focus = Focus::Note;
-            }
-            Some(SidebarTarget::Note(id)) => app.open_note(id),
-            Some(SidebarTarget::Tag(tag)) => {
-                // Selecting a tag searches for it, which is the useful action.
-                dispatch(app, Action::OpenSearch);
-                if let Some(Modal::Picker(picker)) = app.modal.as_mut() {
-                    for ch in format!("#{tag}").chars() {
-                        picker.insert(ch);
-                    }
-                }
-                actions::update_search(app);
-            }
-            None => {}
-        },
+        KeyCode::Enter => activate_sidebar(app),
         KeyCode::Char('?') => dispatch(app, Action::OpenHelp),
         KeyCode::Char('q') => dispatch(app, Action::Quit),
         _ => {}
+    }
+}
+
+pub(crate) fn activate_sidebar(app: &mut App) {
+    match sidebar_targets(app).into_iter().nth(app.side_selected) {
+        Some(SidebarTarget::Heading(line)) => {
+            // Jumping to a heading scrolls the reading view and moves the
+            // editor's cursor, whichever mode is active.
+            //
+            // The outline names a line in the file, but the reading view
+            // scrolls by rendered rows — prose wraps, headings gain a rule,
+            // a picture takes a dozen rows — so the two have to be
+            // translated through what the last frame actually drew.
+            let row = crate::ui::note::anchor_row(&app.regions.anchors, line);
+            if let Some(tab) = app.active_mut() {
+                tab.scroll = row;
+            }
+            if let Some(editor) = app.editor_mut() {
+                editor.goto(line, 0);
+            }
+            app.focus = Focus::Note;
+        }
+        Some(SidebarTarget::Note(id)) => app.open_note(id),
+        Some(SidebarTarget::Tag(tag)) => {
+            // Selecting a tag searches for it, which is the useful action.
+            dispatch(app, Action::OpenSearch);
+            if let Some(Modal::Picker(picker)) = app.modal.as_mut() {
+                for ch in format!("#{tag}").chars() {
+                    picker.insert(ch);
+                }
+            }
+            actions::update_search(app);
+        }
+        None => {}
     }
 }
 
@@ -1188,6 +1191,39 @@ mod tests {
         vault.write("B.md", "# B\n");
         let app = App::new(vault.vault(), Config::default()).expect("app");
         (vault, app)
+    }
+
+    #[test]
+    fn numbered_tabs_and_reordering_keep_the_open_buffer() {
+        let (vault, mut app) = app();
+        for name in ["C", "D", "E"] {
+            vault.write(&format!("{name}.md"), name);
+        }
+        app.refresh();
+        for name in ["A", "B", "C", "D", "E"] {
+            app.open_note(app.index.id_of_rel(&format!("{name}.md")).unwrap());
+        }
+        app.enhanced_keyboard = true;
+        handle(&mut app, ctrl(KeyCode::Char('4')));
+        assert_eq!(app.active_tab, Some(3));
+        let note = app.active_note();
+        app.editor_mut().unwrap().insert_str("draft");
+        handle(
+            &mut app,
+            KeyEvent::new(
+                KeyCode::PageDown,
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+        );
+        assert_eq!(app.active_tab, Some(4));
+        assert_eq!(app.active_note(), note);
+        assert!(app.active().unwrap().is_modified());
+        handle(&mut app, ctrl(KeyCode::Char('1')));
+        assert_eq!(app.active_tab, Some(0));
+        handle(&mut app, ctrl(KeyCode::Char('5')));
+        assert_eq!(app.active_note(), note);
+        handle(&mut app, ctrl(KeyCode::Char('9')));
+        assert_eq!(app.active_tab, Some(4));
     }
 
     #[test]

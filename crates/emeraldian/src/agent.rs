@@ -216,6 +216,9 @@ impl Chat {
 }
 
 fn char_to_byte(text: &str, chars: usize) -> usize {
+    if chars == text.len() {
+        return chars;
+    }
     text.char_indices()
         .nth(chars)
         .map_or(text.len(), |(byte, _)| byte)

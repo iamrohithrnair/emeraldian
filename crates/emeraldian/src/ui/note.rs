@@ -1496,8 +1496,8 @@ pub fn wrap_spans(
     for (text, style) in spans {
         // Splitting inclusively keeps the space attached to the preceding word,
         // so styles don't fragment on every gap.
-        for word in text.split_inclusive(' ') {
-            let mut word = word;
+        for piece in text.split_inclusive([' ', '\n']) {
+            let mut word = piece.strip_suffix('\n').unwrap_or(piece);
             if used + word.width() > width && used > indent_width {
                 break_line(&mut current, &mut used);
                 // A wrapped line shouldn't start with the space that ended the
@@ -1518,6 +1518,9 @@ pub fn wrap_spans(
             if !word.is_empty() {
                 current.push(Span::styled(word.to_string(), *style));
                 used += word.width();
+            }
+            if piece.ends_with('\n') {
+                break_line(&mut current, &mut used);
             }
         }
     }
@@ -3105,6 +3108,14 @@ mod tests {
             joined,
             format!("See{url}formore."),
             "nothing is lost along the way"
+        );
+    }
+
+    #[test]
+    fn reading_preserves_soft_and_hard_breaks_across_inline_styles() {
+        assert_eq!(
+            shown("first\n**second**  \r\nthird\n\nlast", 40),
+            ["first", "second", "third", "", "last"]
         );
     }
 

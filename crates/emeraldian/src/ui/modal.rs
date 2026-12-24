@@ -248,7 +248,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
                 "Tab / Shift+Tab",
                 "Move between panes — Esc first while typing",
             ),
-            ("F8", "Focus mode — the note alone, centred"),
+            ("F8", "Focus the note or active assistant"),
             ("hjkl / arrows", "Move within a pane"),
             ("Enter", "Open the selection / follow a link"),
             (
@@ -288,6 +288,8 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Shift+T", "Reopen the last tab closed"),
             ("Ctrl+Tab", "Next tab; with Shift, the one before"),
             ("Ctrl+PgUp/PgDn", "Previous / next tab"),
+            ("Ctrl+1–9", "Select tab by position (enhanced terminals)"),
+            ("Ctrl+Shift+PgUp/PgDn", "Move tab left / right"),
             ("Ctrl+R / F5", "Reload the vault from disk"),
             ("Ctrl+B / Ctrl+I", "Bold / italic (while editing)"),
             ("Ctrl+Z / Ctrl+Y", "Undo / redo; Ctrl+Shift+Z redoes too"),

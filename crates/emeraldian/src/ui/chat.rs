@@ -1,10 +1,14 @@
 //! The agent chat panel.
 
+use std::collections::VecDeque;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Widget};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use emeraldian_theme::Palette;
 
@@ -12,8 +16,52 @@ use crate::agent::{Entry, ToolStatus};
 use crate::app::{App, Focus};
 use crate::ui::{pane_block, scrollbar, wrap};
 
-/// Rows reserved for the input box.
-const INPUT_HEIGHT: u16 = 3;
+/// Keep only the visible rows, even for a large paste. The chat cursor counts
+/// characters, while the terminal positions it in display columns.
+fn prompt_rows(
+    text: &str,
+    cursor: usize,
+    width: usize,
+    height: usize,
+) -> (VecDeque<&str>, usize, usize) {
+    // ASCII offsets are already columns. Skip directly to the visible slice.
+    if text.is_ascii() {
+        let cursor = cursor.min(text.len());
+        let count = text.len().div_ceil(width).max(1);
+        let row = (cursor / width).min(count - 1);
+        let first = (row + 1).saturating_sub(height);
+        let rows = (first..count)
+            .take(height)
+            .map(|i| &text[i * width..text.len().min((i + 1) * width)])
+            .collect();
+        return (rows, cursor - row * width, row - first);
+    }
+    let mut rows = VecDeque::new();
+    let (mut start, mut col, mut chars) = (0, 0, 0);
+    let mut caret = None;
+    for (at, glyph) in text.grapheme_indices(true) {
+        let cells = glyph.width();
+        if col > 0 && col + cells > width {
+            rows.push_back(&text[start..at]);
+            if rows.len() == height {
+                if let Some((x, y)) = caret {
+                    return (rows, x, y);
+                }
+                rows.pop_front();
+            }
+            start = at;
+            col = 0;
+        }
+        chars += glyph.chars().count();
+        if caret.is_none() && cursor < chars {
+            caret = Some((col, rows.len()));
+        }
+        col += cells;
+    }
+    let (x, y) = caret.unwrap_or((col, rows.len()));
+    rows.push_back(&text[start..]);
+    (rows, x, y)
+}
 
 /// Tallest the slash-command list gets before it scrolls.
 const MAX_COMPLETION_ROWS: u16 = 10;
@@ -25,13 +73,24 @@ pub fn draw(frame: &mut Frame, app: &mut App, palette: &Palette, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
+    if inner.width < 5 || inner.height < 2 {
+        return;
+    }
+    // Reserve two columns for the prompt and one for the end cursor.
+    let input = prompt_rows(
+        &app.chat.input,
+        app.chat.cursor,
+        usize::from(inner.width - 3),
+        usize::from((inner.height / 2).max(1)),
+    );
+    let height = (input.0.len() as u16 + 2).min(inner.height);
     let rows = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(INPUT_HEIGHT)])
+        .constraints([Constraint::Min(0), Constraint::Length(height)])
         .split(inner);
 
+    draw_input(frame, app, palette, rows[1], focused, input);
     draw_transcript(frame, app, palette, rows[0]);
-    draw_input(frame, app, palette, rows[1], focused);
     // Drawn last so it sits over the transcript rather than under it.
     if focused {
         draw_completions(frame, app, palette, rows[0]);
@@ -275,7 +334,14 @@ pub fn transcript_lines(app: &App, palette: &Palette, width: usize) -> Vec<Line<
     lines
 }
 
-fn draw_input(frame: &mut Frame, app: &App, palette: &Palette, area: Rect, focused: bool) {
+fn draw_input(
+    frame: &mut Frame,
+    app: &App,
+    palette: &Palette,
+    area: Rect,
+    focused: bool,
+    (lines, x, y): (VecDeque<&str>, usize, usize),
+) {
     let block = ratatui::widgets::Block::default()
         .borders(ratatui::widgets::Borders::TOP)
         .border_style(Style::default().fg(palette.border));
@@ -285,31 +351,37 @@ fn draw_input(frame: &mut Frame, app: &App, palette: &Palette, area: Rect, focus
     let width = inner.width as usize;
     let prompt = if app.chat.busy { "…" } else { ">" };
 
-    let content = if app.chat.input.is_empty() && !focused {
-        Span::styled("Ctrl+L to focus", Style::default().fg(palette.text_faint))
+    let buffer = frame.buffer_mut();
+    buffer.set_string(
+        inner.x,
+        inner.y,
+        prompt,
+        Style::default().fg(palette.text_accent),
+    );
+    if app.chat.input.is_empty() && !focused {
+        buffer.set_stringn(
+            inner.x + 2,
+            inner.y,
+            "Ctrl+L to focus",
+            width - 2,
+            Style::default().fg(palette.text_faint),
+        );
     } else {
-        Span::styled(
-            app.chat.input.clone(),
-            Style::default().fg(palette.text_normal),
-        )
-    };
-
-    Paragraph::new(Line::from(vec![
-        Span::styled(
-            format!("{prompt} "),
-            Style::default().fg(palette.text_accent),
-        ),
-        content,
-    ]))
-    .render(inner, frame.buffer_mut());
-
+        for (row, line) in lines.iter().enumerate() {
+            buffer.set_stringn(
+                inner.x + 2,
+                inner.y + row as u16,
+                line,
+                width - 2,
+                Style::default().fg(palette.text_normal),
+            );
+        }
+    }
     if focused && !app.chat.busy {
-        let x = inner.x + 2 + app.chat.cursor.min(width.saturating_sub(3)) as u16;
-        frame.set_cursor_position((x, inner.y));
+        frame.set_cursor_position((inner.x + 2 + x as u16, inner.y + y as u16));
     }
 
-    // A second line shows token usage once a turn has run.
-    if inner.height > 1 && app.chat.usage.output_tokens > 0 {
+    if usize::from(inner.height) > lines.len() && app.chat.usage.output_tokens > 0 {
         let usage = &app.chat.usage;
         let text = format!(
             "{} in · {} out{}",
@@ -323,7 +395,7 @@ fn draw_input(frame: &mut Frame, app: &App, palette: &Palette, area: Rect, focus
         );
         frame.buffer_mut().set_string(
             inner.x,
-            inner.y + 1,
+            inner.bottom() - 1,
             crate::ui::truncate(&text, width),
             Style::default().fg(palette.text_faint),
         );
@@ -406,6 +478,22 @@ mod tests {
 
         let lines = transcript_lines(&app, &palette(), 40);
         assert_eq!(lines[0].spans[0].style.fg, Some(palette().text_error));
+    }
+
+    #[test]
+    fn prompt_scrolls_by_display_cells_in_both_directions() {
+        let (rows, x, y) = prompt_rows("abcdefgh", 8, 4, 1);
+        assert_eq!(rows, ["efgh"]);
+        assert_eq!((x, y), (4, 0));
+        assert_eq!(prompt_rows("abcdefgh", 0, 4, 1).0, ["abcd"]);
+        let text = "abcd界e\u{301}fghijk";
+        let (rows, x, y) = prompt_rows(text, text.chars().count(), 4, 2);
+        assert_eq!(rows, ["ghij", "k"]);
+        assert_eq!((x, y), (1, 1));
+        let (rows, x, y) = prompt_rows(text, 7, 4, 2);
+        assert_eq!(rows, ["abcd", "界e\u{301}f"]);
+        assert_eq!((x, y), (3, 1));
+        assert_eq!(prompt_rows(text, 4, 4, 1).0, ["界e\u{301}f"]);
     }
 
     #[test]
