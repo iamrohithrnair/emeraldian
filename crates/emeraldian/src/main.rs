@@ -412,12 +412,13 @@ fn run(app: &mut App) -> io::Result<()> {
     // ask tmux or screen at all.
     let enhanced = terminal_query::supports_keyboard_enhancement();
     if enhanced {
-        let _ = crossterm::execute!(
+        app.enhanced_keyboard = crossterm::execute!(
             std::io::stdout(),
             crossterm::event::PushKeyboardEnhancementFlags(
                 crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
             )
-        );
+        )
+        .is_ok();
     }
 
     let result = event_loop(&mut terminal, app);
@@ -723,9 +724,8 @@ fn handle_click(app: &mut App, point: (u16, u16)) -> bool {
         return true;
     }
     if let Some(index) = tab_at(&app.regions.tabs, point) {
-        app.active_tab = Some(index);
+        app.select_tab(index);
         app.focus = app::Focus::Note;
-        app.side_selected = 0;
         return true;
     }
 
@@ -774,6 +774,9 @@ fn handle_click(app: &mut App, point: (u16, u16)) -> bool {
     {
         app.focus = app::Focus::Sidebar;
         app.side_selected = first + (point.1 - rect.y) as usize;
+        if app.side_panel == app::SidePanel::Outline {
+            keys::activate_sidebar(app);
+        }
         return true;
     }
 
@@ -1545,6 +1548,25 @@ mod tests {
 
         click(&mut app, rect.x + 2, rect.y + folder_row as u16);
         assert_eq!(app.explorer.len(), before, "and folds it again");
+    }
+
+    #[test]
+    fn clicking_an_outline_heading_jumps_to_its_rendered_row() {
+        let (vault, mut app) = demo();
+        let body = "some text\n".repeat(60);
+        vault.write(
+            "Alpha.md",
+            &format!("# Alpha\n{body}## Destination\n{body}"),
+        );
+        app.refresh();
+        lay_out(&mut app);
+        let (rect, _) = app.regions.sidebar.unwrap();
+        let row = ui::note::anchor_row(&app.regions.anchors, 61);
+        assert!(row > 40);
+        assert!(click(&mut app, rect.x, rect.y + 1));
+        lay_out(&mut app);
+        assert_eq!(app.active().unwrap().scroll, row);
+        assert_eq!(app.focus, app::Focus::Note);
     }
 
     #[test]

@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.3] — 2026-12-24
+
+### Fixed
+
+- Long assistant prompts wrap and scroll with the cursor. The assistant
+  opens below the note on narrow terminals. #65, #66
+- Reading mode preserves single line breaks and Markdown hard breaks.
+  Clicking an outline heading jumps to its position in the note, and
+  the theme picker opens on the active theme. #67
+
+### Added
+
+- Press `F8` in the assistant to give it the screen. Press it again to
+  restore the layout.
+- Select tabs with `Ctrl+1` through `Ctrl+9` where the terminal supports
+  them. Move the current tab with `Ctrl+Shift+PgUp` or `Ctrl+Shift+PgDn`.
+
 ## [0.10.2] — 2026-10-30
 
 Diagrams draw words in every script whole and joined emoji at the width they
@@ -998,6 +1015,7 @@ First release.
 - Unreadable vaults are reported clearly, including the macOS privacy
   permission that usually causes it.
 
+[0.10.3]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.3
 [0.10.2]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.2
 [0.10.1]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.1
 [0.10.1]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.1

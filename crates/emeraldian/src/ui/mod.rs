@@ -59,8 +59,6 @@ pub mod icons {
 const MIN_WIDTH_FOR_SIDEBAR: u16 = 76;
 /// Minimum width before the right sidebar is dropped.
 const MIN_WIDTH_FOR_RIGHT: u16 = 110;
-/// Minimum width before the chat panel is dropped.
-const MIN_WIDTH_FOR_CHAT: u16 = 100;
 
 /// Which panes are visible at the current terminal size.
 pub struct Visible {
@@ -77,17 +75,17 @@ impl Visible {
                 ribbon: false,
                 left: false,
                 right: false,
-                chat: false,
+                chat: app.focus == Focus::Chat,
             };
         }
         let ui = &app.config.ui;
         // Chat outranks the outline sidebar: it was opened deliberately, while
         // the sidebar is on by default.
-        let chat = ui.show_chat && width >= MIN_WIDTH_FOR_CHAT;
+        let chat = ui.show_chat;
         let left = ui.show_left_sidebar && width >= MIN_WIDTH_FOR_SIDEBAR;
         let right = ui.show_right_sidebar
             && width >= MIN_WIDTH_FOR_RIGHT
-            && !(chat && width < MIN_WIDTH_FOR_RIGHT + ui.chat_width);
+            && (!chat || width.saturating_sub(ui.chat_width) >= MIN_WIDTH_FOR_RIGHT);
         Self {
             ribbon: ui.show_ribbon && width >= MIN_WIDTH_FOR_SIDEBAR,
             left,
@@ -147,6 +145,23 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let mut regions = Regions::default();
 
     let visible = Visible::resolve(app, area.width);
+    regions.screen = Some(area);
+    let chat_only = visible.chat && app.focus_mode;
+    // Stack the assistant when the remaining columns would force the explorer off.
+    let chat_width = app.config.ui.chat_width.max(7);
+    let stacked =
+        visible.chat && !chat_only && area.width.saturating_sub(chat_width) < MIN_WIDTH_FOR_SIDEBAR;
+    let body_row = if stacked {
+        let [top, bottom] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length((body_row.height / 2).max(4)),
+        ])
+        .areas(body_row);
+        regions.chat = Some(bottom);
+        top
+    } else {
+        body_row
+    };
     let mut pane_constraints = Vec::new();
     if visible.ribbon {
         pane_constraints.push(Constraint::Length(3));
@@ -158,8 +173,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if visible.right {
         pane_constraints.push(Constraint::Length(app.config.ui.right_sidebar_width));
     }
-    if visible.chat {
-        pane_constraints.push(Constraint::Length(app.config.ui.chat_width));
+    if visible.chat && !stacked && !chat_only {
+        pane_constraints.push(Constraint::Length(chat_width));
     }
 
     let columns = Layout::default()
@@ -177,26 +192,26 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         column += 1;
     }
 
-    let main = if app.focus_mode && app.view == View::Notes {
-        readable(columns[column])
-    } else {
-        columns[column]
-    };
-    column += 1;
-    regions.main = Some(main);
-    regions.screen = Some(area);
-    match app.view {
-        View::Notes => note::draw(frame, app, &palette, main, &mut regions),
-        View::Graph => graph::draw(frame, app, &palette, main, &mut regions),
+    if !chat_only {
+        let main = if app.focus_mode && app.view == View::Notes {
+            readable(columns[column])
+        } else {
+            columns[column]
+        };
+        column += 1;
+        regions.main = Some(main);
+        match app.view {
+            View::Notes => note::draw(frame, app, &palette, main, &mut regions),
+            View::Graph => graph::draw(frame, app, &palette, main, &mut regions),
+        }
     }
-
     if visible.right {
         panes::draw_sidebar(frame, app, &palette, columns[column], &mut regions);
         column += 1;
     }
     if visible.chat {
-        regions.chat = Some(columns[column]);
-        chat::draw(frame, app, &palette, columns[column]);
+        let area = *regions.chat.get_or_insert_with(|| columns[column]);
+        chat::draw(frame, app, &palette, area);
     }
 
     if show_hints {
@@ -1635,22 +1650,45 @@ mod tests {
     }
 
     #[test]
-    fn narrow_terminals_drop_panes_instead_of_panicking() {
+    fn narrow_terminals_stack_the_assistant_below_the_note() {
         let (_vault, mut app) = demo_app();
         app.config.ui.show_chat = true;
 
-        // The note pane is the last thing to lose space.
+        // Keep both panes usable after a resize.
         let wide = render(&mut app, 160, 40).join("\n");
         assert!(wide.contains("Files") && wide.contains("Assistant"));
 
-        let narrow = render(&mut app, 70, 24).join("\n");
-        assert!(!narrow.contains("Assistant"), "the chat panel drops first");
-        assert!(narrow.contains("Welcome"), "the note always survives");
+        assert!(app.regions.chat.unwrap().x > app.regions.main.unwrap().x);
+        for width in [70, 80, 99, 100, 101] {
+            let narrow = render(&mut app, width, 24).join("\n");
+            assert!(narrow.contains("Assistant") && narrow.contains("Welcome"));
+            let chat = app.regions.chat.unwrap();
+            assert_eq!(chat.width, width);
+            assert_eq!(chat.y, app.regions.main.unwrap().bottom());
+        }
+    }
+
+    #[test]
+    fn assistant_focus_keeps_the_cursor_on_a_long_prompt() {
+        let (_vault, mut app) = demo_app();
+        crate::actions::dispatch(&mut app, crate::app::Action::ToggleChat);
+        app.chat.input = format!("{}TAIL", "x".repeat(1000));
+        app.chat.cursor = app.chat.input.len();
+        assert!(render(&mut app, 80, 24).join("\n").contains("TAIL"));
+        press(&mut app, crossterm::event::KeyCode::F(8));
+        press(&mut app, crossterm::event::KeyCode::Tab);
+        assert!(render(&mut app, 160, 40).join("\n").contains("TAIL"));
+        assert!(app.regions.main.is_none());
+        assert_eq!(app.regions.chat.unwrap().width, 160);
+        press(&mut app, crossterm::event::KeyCode::F(8));
+        render(&mut app, 160, 40);
+        assert!(app.regions.main.is_some() && app.regions.chat.is_some());
     }
 
     #[test]
     fn tiny_terminals_do_not_panic() {
         let (_vault, mut app) = demo_app();
+        app.config.ui.show_chat = true;
         // Every pane and overlay, at sizes where naive layout arithmetic
         // underflows.
         for (width, height) in [(20u16, 5u16), (10, 3), (40, 10), (1, 1)] {
