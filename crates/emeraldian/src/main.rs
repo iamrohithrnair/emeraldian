@@ -27,6 +27,7 @@ mod state;
 mod terminal_query;
 mod tools;
 mod ui;
+mod update;
 mod vim;
 
 use std::io;
@@ -67,6 +68,13 @@ fn main() -> io::Result<()> {
             return Ok(());
         }
         Command::ListVaults => return list_vaults(),
+        Command::Update => {
+            if let Err(err) = update::run() {
+                eprintln!("emeraldian: {err:#}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         Command::Run => {}
     }
 
@@ -136,6 +144,7 @@ fn main() -> io::Result<()> {
     };
 
     if let Some(message) = config_error {
+        app.config.ui.check_updates = false;
         app.error(format!("config ignored: {message}"));
     } else {
         // Write the defaults on first run so there's a documented file to edit
@@ -473,6 +482,12 @@ fn reset_cursor_style() {
 fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Result<()> {
     let mut needs_redraw = true;
     let mut last_status = Instant::now();
+    let mut check = if app.config.ui.check_updates {
+        std::thread::Builder::new().spawn(update::notice).ok()
+    } else {
+        None
+    };
+    let mut notice_started = None;
     // Only written when it changes: re-sending the escape on every frame makes
     // some terminals flicker the caret.
     let mut cursor_shape: Option<crossterm::cursor::SetCursorStyle> = None;
@@ -556,6 +571,19 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
             }
             needs_redraw = true;
             last_status = Instant::now();
+        }
+
+        if let Some(done) = check.take_if(|task| task.is_finished())
+            && let Ok(Some(message)) = done.join()
+        {
+            app.update_notice = Some(message);
+            notice_started = Some(Instant::now());
+            needs_redraw = true;
+        }
+        if notice_started.is_some_and(|start| start.elapsed() >= Duration::from_secs(4)) {
+            app.update_notice = None;
+            notice_started = None;
+            needs_redraw = true;
         }
 
         // Status messages fade so the bar goes back to showing the mode.
@@ -706,6 +734,16 @@ fn hit(rect: ratatui::layout::Rect, (x, y): (u16, u16)) -> bool {
 }
 
 fn handle_click(app: &mut App, point: (u16, u16)) -> bool {
+    if app
+        .regions
+        .update_notice
+        .is_some_and(|rect| hit(rect, point))
+    {
+        app.update_notice = None;
+        app.info("Quit, then run emeraldian update in your terminal.");
+        return true;
+    }
+
     // Ribbon buttons run the same actions as their shortcuts.
     if let Some((_, action)) = app
         .regions
@@ -1296,6 +1334,26 @@ mod tests {
             !all.contains("compressed-json") && !all.contains(&packed[..24]),
             "the base64 the drawing is stored as never reaches the screen"
         );
+    }
+
+    #[test]
+    fn update_notice_explains_the_command_without_taking_focus() {
+        let (_v, mut app) = demo();
+        let focus = app.focus;
+        app.update_notice = Some("↑ 1.0.0 available ".into());
+        lay_out(&mut app);
+        let rect = app.regions.update_notice.expect("clickable notice");
+        assert!(click(&mut app, rect.x + 1, rect.y));
+        assert_eq!(app.focus, focus);
+        assert!(app.modal.is_none() && !app.quit);
+        assert!(app.status.text.contains("emeraldian update"));
+        lay_out(&mut app);
+        assert!(app.regions.update_notice.is_none());
+        app.update_notice = Some("↑ 1.0.0 available ".into());
+        app.error("save failed");
+        lay_out(&mut app);
+        assert!(app.regions.update_notice.is_none());
+        assert_eq!(app.status.text, "save failed");
     }
 
     #[test]

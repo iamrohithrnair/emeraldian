@@ -24,6 +24,9 @@ toml.workspace = true
 toml_edit.workspace = true
 dirs.workspace = true
 anyhow.workspace = true
+semver.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
 unicode-width.workspace = true
 unicode-segmentation.workspace = true
 serde_json.workspace = true
@@ -32,6 +35,9 @@ serde_json.workspace = true
 # size. Already in the tree through crossterm.
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+self-replace.workspace = true
 
 [dev-dependencies]
 lz-str.workspace = true

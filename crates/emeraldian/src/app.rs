@@ -340,6 +340,7 @@ pub enum Action {
 /// that.
 #[derive(Debug, Clone, Default)]
 pub struct Regions {
+    pub update_notice: Option<Rect>,
     /// Ribbon icons and the action each one runs.
     pub ribbon: Vec<(Rect, Action)>,
     /// The explorer's inner area, and the row index its first line shows.
@@ -433,6 +434,7 @@ pub struct App {
     /// A model list on its way back from a provider.
     pub lookup: crate::agent::Lookup,
     pub status: Status,
+    pub update_notice: Option<String>,
     /// Where a copied diagram goes. Tests put a stand-in here, so copying in
     /// a test never touches the clipboard of the machine it runs on.
     pub clipboard: Box<dyn crate::clipboard::Clipboard>,
@@ -533,6 +535,7 @@ impl App {
             auth: crate::auth::Auth::load(),
             lookup: crate::agent::Lookup::default(),
             status: Status::default(),
+            update_notice: None,
             clipboard: Box::new(crate::clipboard::System),
             images: crate::images::Images::disabled(),
             scenes: crate::ui::drawing::Scenes::default(),

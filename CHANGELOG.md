@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.4] — 2026-12-24
+
+### Added
+
+- Quit Emeraldian and run `emeraldian update` to install the latest stable
+  release. Homebrew and Cargo installations use their package manager.
+  Standalone installations verify the archive and executable before switching.
+- A newer release appears beside the mode for four seconds at startup.
+  Click the notice for instructions without leaving your note. The check runs
+  in the background, caches the version for a day and sends no vault data.
+  Set `check_updates = false` under `[ui]` to turn it off.
+
 ## [0.10.3] — 2026-12-24
 
 ### Fixed
@@ -1015,6 +1027,7 @@ First release.
 - Unreadable vaults are reported clearly, including the macOS privacy
   permission that usually causes it.
 
+[0.10.4]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.4
 [0.10.3]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.3
 [0.10.2]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.2
 [0.10.1]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.1
