@@ -32,6 +32,8 @@ pub fn commands() -> Vec<Entry> {
         Entry::new("Copy diagram as text", "Y", Action::CopyDiagramAsText),
         Entry::new("Close tab", "Ctrl+W", Action::CloseTab),
         Entry::new("Reopen closed tab", "Ctrl+Shift+T", Action::ReopenClosedTab),
+        Entry::new("Move tab left", "Ctrl+Shift+PgUp", Action::MoveTab(-1)),
+        Entry::new("Move tab right", "Ctrl+Shift+PgDn", Action::MoveTab(1)),
         Entry::new("Next tab", "Ctrl+Tab", Action::NextTab),
         Entry::new("Previous tab", "Ctrl+Shift+Tab", Action::PreviousTab),
         Entry::new("Open graph view", "Ctrl+G", Action::OpenGraph),
@@ -414,6 +416,16 @@ pub fn dispatch(app: &mut App, action: Action) {
 
         // ---- tabs -------------------------------------------------------
         Action::CloseTab => app.close_tab(),
+        Action::SelectTab(index) => app.select_tab(index),
+        Action::MoveTab(delta) => {
+            if let Some(from) = app.active_tab
+                && let Some(to) = from.checked_add_signed(delta)
+                && to < app.tabs.len()
+            {
+                app.tabs.swap(from, to);
+                app.active_tab = Some(to);
+            }
+        }
         Action::NextTab => app.cycle_tab(1),
         Action::PreviousTab => app.cycle_tab(-1),
 
@@ -476,8 +488,7 @@ pub fn dispatch(app: &mut App, action: Action) {
         }
         Action::ToggleFocusMode => {
             app.focus_mode = !app.focus_mode;
-            // The note is all there is to look at, so it takes the keyboard.
-            if app.focus_mode {
+            if app.focus_mode && app.focus != Focus::Chat {
                 app.focus = if app.view == View::Graph {
                     Focus::Graph
                 } else {
@@ -506,7 +517,7 @@ pub fn dispatch(app: &mut App, action: Action) {
             }
         }
         Action::ToggleChat => {
-            if leave_focus_mode(app) {
+            if leave_focus_mode(app) && app.focus != Focus::Chat {
                 app.config.ui.show_chat = false;
             }
             app.config.ui.show_chat = !app.config.ui.show_chat;
@@ -636,7 +647,12 @@ pub fn dispatch(app: &mut App, action: Action) {
                     )
                 })
                 .collect();
-            app.modal = Some(Modal::Picker(Picker::new(PickerKind::Themes, entries)));
+            let mut picker = Picker::new(PickerKind::Themes, entries);
+            let selected = picker
+                .visible()
+                .position(|(entry, _)| entry.label == app.theme.name());
+            picker.selected = selected.unwrap_or(0);
+            app.modal = Some(Modal::Picker(picker));
         }
         Action::OpenVaultPicker => {
             let mut entries: Vec<Entry> = emeraldian_core::vault::discover()
@@ -1131,6 +1147,17 @@ mod tests {
         vault.write("B.md", "# B\n");
         let app = App::new(vault.vault(), Config::default()).expect("app");
         (vault, app)
+    }
+
+    #[test]
+    fn theme_picker_starts_on_the_current_theme() {
+        let (_vault, mut app) = app();
+        app.set_theme("nord");
+        dispatch(&mut app, Action::OpenThemePicker);
+        let Some(Modal::Picker(picker)) = app.modal else {
+            panic!("missing theme picker")
+        };
+        assert_eq!(picker.selected_entry().unwrap().label, "nord");
     }
 
     #[test]

@@ -289,9 +289,7 @@ fn parse_blocks(lines: &[&str], offset: usize, out: &mut Vec<Block>) {
             continue;
         }
 
-        // A paragraph runs until a blank line or a line that starts some other
-        // block, so reading mode reflows it as one unit the way a renderer
-        // would rather than showing the author's hard wraps.
+        // Preserve Obsidian line breaks while parsing inline styles across lines.
         let mut text = String::new();
         while i < lines.len() {
             let candidate = lines[i];
@@ -307,7 +305,7 @@ fn parse_blocks(lines: &[&str], offset: usize, out: &mut Vec<Block>) {
                 break;
             }
             if !text.is_empty() {
-                text.push(' ');
+                text.push('\n');
             }
             text.push_str(candidate.trim());
             i += 1;
@@ -1004,7 +1002,7 @@ mod tests {
     }
 
     #[test]
-    fn paragraph_lines_reflow_into_one_block() {
+    fn paragraph_lines_keep_breaks_within_one_block() {
         let doc = parse_body("first line\nsecond line\n\nnew para\n", 0);
         let paragraphs: Vec<String> = doc
             .blocks
@@ -1014,7 +1012,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(paragraphs, vec!["first line second line", "new para"]);
+        assert_eq!(paragraphs, vec!["first line\nsecond line", "new para"]);
     }
 
     #[test]
