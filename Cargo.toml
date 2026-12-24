@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/emeraldian-core", "crates/emeraldian-theme", "crates/emeraldian-agent", "crates/emeraldian"]
 
 [workspace.package]
-version = "0.10.3"
+version = "0.10.4"
 edition = "2024"
 # Set by the dependency chain, not by this code: ratatui-image pulls
 # icy_sixel, which pins quantette 0.5.1, which requires 1.90.
@@ -19,9 +19,9 @@ keywords = ["obsidian", "tui", "notes", "markdown", "graph"]
 categories = ["command-line-utilities", "text-editors"]
 
 [workspace.dependencies]
-emeraldian-core = { path = "crates/emeraldian-core", version = "0.10.3" }
-emeraldian-theme = { path = "crates/emeraldian-theme", version = "0.10.3" }
-emeraldian-agent = { path = "crates/emeraldian-agent", version = "0.10.3" }
+emeraldian-core = { path = "crates/emeraldian-core", version = "0.10.4" }
+emeraldian-theme = { path = "crates/emeraldian-theme", version = "0.10.4" }
+emeraldian-agent = { path = "crates/emeraldian-agent", version = "0.10.4" }
 
 ratatui = "0.30"
 crossterm = "0.29"
@@ -50,6 +50,10 @@ toml = "1"
 toml_edit = "0.25"
 dirs = "6"
 anyhow = "1"
+semver = "1"
+sha2 = "0.10"
+tempfile = "3"
+self-replace = "1"
 unicode-width = "0.2"
 # Splits diagram labels into the clusters a terminal draws as one: a letter
 # with its marks, or emoji joined into one. Already in the tree through

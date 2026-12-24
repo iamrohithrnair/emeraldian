@@ -214,7 +214,7 @@
     </div>
     <div class="promise">
       <h3>Nothing phoning home</h3>
-      <p>No telemetry, no analytics, not even an update check. Unless you turn the assistant on, it never opens a socket.</p>
+      <p>No telemetry or analytics. The optional update check sends no notes to GitHub.</p>
     </div>
   </div>
 </section>
@@ -476,9 +476,9 @@
     <h2 id="privacy-h">Your notes are the most personal thing on your machine.<br>We treat them that way.</h2>
 
     <p class="privacy-lede">
-      Emeraldian makes <strong>no network connections at all</strong> unless you use the
-      assistant. Only one crate in the whole workspace has an HTTP dependency: the vault,
-      the editor and the graph physically cannot reach the network.
+      The app checks GitHub for a newer release in the background and caches the
+      version for 24 hours. Set <code>check_updates = false</code> under <code>[ui]</code>
+      to skip this. Then only the assistant and <code>emeraldian update</code> use the network.
     </p>
 
     <div class="privacy-grid">

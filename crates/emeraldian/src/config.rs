@@ -63,6 +63,7 @@ pub struct UiConfig {
     pub show_ribbon: bool,
     /// Show the shortcut hint bar above the status bar.
     pub show_hints: bool,
+    pub check_updates: bool,
     /// Show `.`-prefixed files in the explorer.
     pub show_hidden: bool,
     /// Show the line-number gutter while editing.
@@ -102,6 +103,7 @@ impl Default for UiConfig {
             show_chat: false,
             show_ribbon: true,
             show_hints: true,
+            check_updates: true,
             show_hidden: false,
             line_numbers: true,
             reading_mode: true,

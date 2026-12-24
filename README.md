@@ -73,6 +73,22 @@ cargo install --path crates/emeraldian --locked   # installs to ~/.cargo/bin
 cargo build --release                             # or just build it
 ```
 
+## Update
+
+From 0.10.4 onwards, quit Emeraldian and run this in your terminal:
+
+```sh
+emeraldian update
+```
+
+Run `emeraldian update --check` to print the latest release tag without installing it.
+Homebrew and Cargo installs use their package manager. Standalone installs
+check the GitHub release archive against its SHA-256 digest and test the
+new executable before replacing the old one. No vault is needed.
+
+On an older version, rerun the installer or upgrade with your package
+manager once. To open a folder named `update`, use `emeraldian ./update`.
+
 ## Run
 
 ```sh
@@ -499,10 +515,14 @@ vault stays a plain folder of Markdown.
 
 ## Privacy
 
-**Emeraldian makes no network connections unless you use the assistant.**
-There is no telemetry, no analytics and no update check. Only the `emeraldian-agent`
-crate has an HTTP dependency at all; the vault, editor and graph cannot reach
-the network.
+**No telemetry or analytics.** On startup the TUI checks GitHub for the
+latest release in the background and caches the version for 24 hours.
+No vault data is sent. A newer version appears in the status bar for four
+seconds. Click it for instructions. Nothing installs automatically.
+
+To disable the check, set `check_updates = false` under `[ui]` in
+`config.toml`. With checks disabled, only the assistant and an explicit
+`emeraldian update` use the network.
 
 When you do send a message, what leaves your machine is:
 
@@ -593,6 +613,7 @@ different kind of computer:
 ```toml
 [ui]
 keyboard = "auto"         # auto, mac, windows or linux
+check_updates = true      # set false to skip the startup check
 ```
 
 Pictures can be turned off, and capped, under `[images]`:

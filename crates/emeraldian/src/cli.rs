@@ -34,6 +34,8 @@ pub enum Command {
     #[default]
     Run,
     ListVaults,
+    Update,
+    CheckUpdate,
     Help,
     Version,
 }
@@ -45,6 +47,15 @@ pub struct ParseError(pub String);
 /// Parses arguments, excluding the program name.
 pub fn parse(args: &[String]) -> Result<Args, ParseError> {
     let mut parsed = Args::default();
+    if args.first().is_some_and(|arg| arg == "update") {
+        parsed.command = match &args[1..] {
+            [] => Command::Update,
+            [flag] if flag == "--check" => Command::CheckUpdate,
+            [flag] if matches!(flag.as_str(), "-h" | "--help") => Command::Help,
+            _ => return Err(ParseError("expected update or update --check".into())),
+        };
+        return Ok(parsed);
+    }
     let mut iter = args.iter().peekable();
 
     while let Some(arg) = iter.next() {
@@ -180,6 +191,8 @@ emeraldian — a terminal UI for your Obsidian vault
 
 USAGE:
     emeraldian [PATH] [OPTIONS]
+    emeraldian update          Install the latest stable release
+    emeraldian update --check  Print the latest stable release tag
     emeraldian 'obsidian://open?vault=Notes&file=Ideas'
 
 ARGS:
@@ -212,6 +225,25 @@ mod tests {
 
     fn parse_args(args: &[&str]) -> Result<Args, ParseError> {
         parse(&args.iter().map(|s| (*s).to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn update_is_explicit_and_does_not_need_a_vault() {
+        assert_eq!(parse_args(&["update"]).unwrap().command, Command::Update);
+        assert_eq!(
+            parse_args(&["update", "--help"]).unwrap().command,
+            Command::Help
+        );
+        assert_eq!(
+            parse_args(&["update", "--check"]).unwrap().command,
+            Command::CheckUpdate
+        );
+        assert!(parse_args(&["update", "extra"]).is_err());
+        assert_eq!(parse_args(&["./update"]).unwrap().command, Command::Run);
+        assert_eq!(
+            parse_args(&["--note", "update"]).unwrap().command,
+            Command::Run
+        );
     }
 
     #[test]

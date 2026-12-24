@@ -238,7 +238,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         Some(Modal::Prompt(prompt)) if modal::is_command_line(prompt) => {
             modal::draw_command_line(frame, prompt, &palette, status_row);
         }
-        _ => draw_status_bar(frame, app, &palette, status_row),
+        _ => draw_status_bar(frame, app, &palette, status_row, &mut regions),
     }
     // Above the panes but below a real overlay: the leader menu is a prompt for
     // the next keystroke, not something to interrupt a dialog with.
@@ -608,7 +608,13 @@ fn draw_ribbon(frame: &mut Frame, app: &App, palette: &Palette, area: Rect, regi
     }
 }
 
-fn draw_status_bar(frame: &mut Frame, app: &App, palette: &Palette, area: Rect) {
+fn draw_status_bar(
+    frame: &mut Frame,
+    app: &App,
+    palette: &Palette,
+    area: Rect,
+    regions: &mut Regions,
+) {
     let mut left = Vec::new();
 
     if !app.status.text.is_empty() {
@@ -625,6 +631,16 @@ fn draw_status_bar(frame: &mut Frame, app: &App, palette: &Palette, area: Rect) 
             format!(" {} ", mode_label(app)),
             Style::default().fg(palette.text_accent),
         ));
+        if let Some(message) = &app.update_notice {
+            let notice = Span::styled(message.as_str(), Style::default().fg(palette.text_faint));
+            if left[0].width() + notice.width() > usize::from(area.width) {
+                left.clear();
+            }
+            let x = area.x + left.first().map_or(0, |s| s.width() as u16);
+            regions.update_notice =
+                Some(Rect::new(x, area.y, notice.width() as u16, 1).intersection(area));
+            left.push(notice);
+        }
     }
 
     // Obsidian keeps word and character counts bottom-right; backlink count is
