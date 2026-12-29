@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.10.5] — Unreleased
+## [0.10.5] — 2026-12-29
 
 ### Added
 
@@ -1046,7 +1046,7 @@ First release.
 - Unreadable vaults are reported clearly, including the macOS privacy
   permission that usually causes it.
 
-[0.10.5]: https://github.com/iamrohithrnair/emeraldian/compare/v0.10.4...HEAD
+[0.10.5]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.5
 [0.10.4]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.4
 [0.10.3]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.3
 [0.10.2]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.2
