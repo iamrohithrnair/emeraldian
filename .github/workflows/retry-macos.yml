@@ -1,0 +1,32 @@
+name: Retry unavailable macOS runner
+
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      # A hosted runner acquisition timeout cancels the job before any steps
+      # exist. Never retry a test failure or execute code from the failed run.
+      - name: Retry only an unstarted Apple Silicon job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          jobs="repos/$GITHUB_REPOSITORY/actions/jobs"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/1/jobs" \
+            --jq '.jobs[] | select(.name == "test (macos-latest)" and .conclusion == "cancelled" and (.steps | length) == 0) | .id')
+          if [ -n "$id" ]; then
+            gh api --method POST "$jobs/$id/rerun"
+          fi
