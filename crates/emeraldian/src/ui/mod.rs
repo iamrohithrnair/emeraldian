@@ -95,9 +95,21 @@ impl Visible {
     }
 }
 
+// Preview only at draw time so dismissing the picker never needs a rollback.
+fn frame_palette(app: &App) -> Palette {
+    if let Some(Modal::Picker(picker)) = &app.modal
+        && picker.kind == crate::modal::PickerKind::Themes
+        && let Some(entry) = picker.selected_entry()
+        && let Some(theme) = app.themes.iter().find(|theme| theme.name == entry.label)
+    {
+        return Palette::from(theme);
+    }
+    app.theme.palette.clone()
+}
+
 /// Draws a frame.
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let palette = app.theme.palette.clone();
+    let palette = frame_palette(app);
     let area = frame.area();
 
     // Paint the window background first so themes with a real background color
@@ -321,6 +333,11 @@ fn hints_for(app: &App) -> &'static [(&'static str, &'static str)] {
             Some(Modal::Confirm(_)) => &[("y/Enter", "confirm"), ("Esc", "cancel")],
             Some(Modal::Help(_)) => &[("j/k", "scroll"), ("Esc", "close")],
             Some(Modal::Prompt(_)) => &[("Enter", "confirm"), ("Esc", "cancel")],
+            Some(Modal::Picker(picker)) if picker.kind == crate::modal::PickerKind::Themes => &[
+                ("↑↓/wheel", "preview"),
+                ("Enter", "apply"),
+                ("Esc", "cancel"),
+            ],
             Some(Modal::Picker(picker)) if picker.kind == crate::modal::PickerKind::Find => &[
                 ("Enter", "go to"),
                 ("↑↓", "move"),
@@ -550,7 +567,7 @@ fn draw_title_bar(frame: &mut Frame, app: &App, palette: &Palette, area: Rect) {
         )),
     }
 
-    let right = format!("{} ", app.theme.name());
+    let right = format!("{} ", palette.name);
     let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
     let pad = (area.width as usize).saturating_sub(used + right.chars().count());
     spans.push(Span::raw(" ".repeat(pad)));
@@ -1720,6 +1737,28 @@ mod tests {
 
         crate::actions::dispatch(&mut app, crate::app::Action::OpenPalette);
         render(&mut app, 12, 6);
+    }
+
+    #[test]
+    fn theme_preview_follows_selection_without_changing_the_saved_theme() {
+        use crossterm::event::{KeyCode, KeyEvent};
+        let (_vault, mut app) = demo_app();
+        let original = app.theme.palette.clone();
+        crate::actions::dispatch(&mut app, Action::OpenThemePicker);
+        assert!(crate::handle_scroll(&mut app, (1, 1), 3));
+        let preview = frame_palette(&app);
+        assert_ne!(preview.name, original.name);
+        assert!(render(&mut app, 120, 30)[0].contains(&preview.name));
+        assert_eq!(app.config.theme, original.name);
+        crate::keys::handle(&mut app, KeyEvent::from(KeyCode::Esc));
+        assert_eq!(frame_palette(&app), original);
+
+        crate::actions::dispatch(&mut app, Action::OpenThemePicker);
+        crate::keys::handle(&mut app, KeyEvent::from(KeyCode::Down));
+        assert_eq!(frame_palette(&app), preview);
+        crate::keys::handle(&mut app, KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.theme.palette, preview);
+        assert_eq!(app.config.theme, preview.name);
     }
 
     #[test]

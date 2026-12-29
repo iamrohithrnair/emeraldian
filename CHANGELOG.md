@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.6] — 2026-12-29
+
+### Added
+
+- Preview themes across the app from `Ctrl+P` → **Change theme**. Use ↑/↓
+  or the mouse wheel, Enter to apply and Esc to cancel.
+
+### Fixed
+
+- Standalone installs sharing a bin directory with other Cargo tools now
+  update directly. If 0.10.4 or 0.10.5 reports that the binary already
+  exists, reinstall the standalone binary in the same directory once.
+  Subsequent upgrades work with `emeraldian update`.
+
 ## [0.10.5] — 2026-12-29
 
 ### Added
@@ -1046,6 +1060,7 @@ First release.
 - Unreadable vaults are reported clearly, including the macOS privacy
   permission that usually causes it.
 
+[0.10.6]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.6
 [0.10.5]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.5
 [0.10.4]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.4
 [0.10.3]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.3
