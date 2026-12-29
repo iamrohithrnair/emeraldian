@@ -80,6 +80,27 @@ pub fn notice() -> Option<String> {
     newer(&tag).ok()?.map(|v| format!("↑ {v} available "))
 }
 
+fn cargo_managed(root: &Path) -> Result<bool> {
+    #[derive(Deserialize)]
+    struct Manifest {
+        v1: std::collections::BTreeMap<String, Vec<String>>,
+    }
+
+    // Standalone binaries can share ~/.local/bin with unrelated Cargo installs.
+    let path = root.join(".crates.toml");
+    let contents = match fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err).with_context(|| format!("cannot read {}", path.display())),
+    };
+    let manifest: Manifest =
+        toml::from_str(&contents).with_context(|| format!("invalid {}", path.display()))?;
+    let binary = format!("emeraldian{}", env::consts::EXE_SUFFIX);
+    Ok(manifest.v1.iter().any(|(package, binaries)| {
+        package.starts_with("emeraldian ") && binaries.contains(&binary)
+    }))
+}
+
 pub fn run(check_only: bool) -> Result<()> {
     let timeout = if check_only { 4 } else { 15 };
     let release =
@@ -105,7 +126,7 @@ pub fn run(check_only: bool) -> Result<()> {
             .args(["upgrade", "iamrohithrnair/tap/emeraldian"])
             .status()?;
         ensure!(status.success(), "Homebrew upgrade failed");
-    } else if bin.ends_with("bin") && root.join(".crates.toml").is_file() {
+    } else if bin.ends_with("bin") && cargo_managed(root)? {
         let status = Command::new("cargo")
             .args(["install", "--locked", "--root"])
             .arg(root)
@@ -205,6 +226,35 @@ fn install(release: &Release, exe: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_bin_directory_does_not_imply_cargo_ownership() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join(".crates.toml");
+        assert!(!cargo_managed(root).unwrap());
+        fs::write(
+            &path,
+            r#"[v1]
+"otui 0.2.0 (path+file:///tmp/otui)" = ["obsidian-tui"]
+"#,
+        )
+        .unwrap();
+        assert!(!cargo_managed(root).unwrap());
+        fs::write(
+            &path,
+            format!(
+                r#"[v1]
+"emeraldian 0.10.4 (registry+https://example.org)" = ["emeraldian{}"]
+"#,
+                env::consts::EXE_SUFFIX
+            ),
+        )
+        .unwrap();
+        assert!(cargo_managed(root).unwrap());
+        fs::write(&path, "[").unwrap();
+        assert!(cargo_managed(root).is_err());
+    }
 
     #[test]
     fn wrong_or_missing_digest_rejects_the_download() {
