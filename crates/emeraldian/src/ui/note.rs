@@ -1924,7 +1924,11 @@ fn draw_editing(
     if focused && caret_row >= scroll && caret_row - scroll < height && column >= hscroll {
         let x = text.x + u16::try_from(column - hscroll).unwrap_or(u16::MAX);
         if x < prose.x + prose.width {
-            frame.set_cursor_position((x, text.y + (caret_row - scroll) as u16));
+            let y = text.y + (caret_row - scroll) as u16;
+            frame.set_cursor_position((x, y));
+            if let Some(popup) = &app.completion {
+                popup.draw(frame, palette, text, x, y);
+            }
         }
     }
 }

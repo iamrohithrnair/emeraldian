@@ -181,6 +181,15 @@ word, `Ctrl+Backspace`/`Ctrl+Delete` delete one, and `Ctrl+Z` undoes, with
 `Ctrl+Y` or `Ctrl+Shift+Z` to redo. Readline's `Alt+B`, `Alt+F`, `Alt+D` and
 `Ctrl+U` work as they do in a shell.
 
+**Wikilink autocomplete.** Type `[[` for a link or `![[` for an embed. Up to
+eight notes appear as you type. Matching ignores case and checks names, paths
+and aliases, so `[[prj` can find `Project`. Use `↑` or `↓` to choose and
+`Enter` to complete. Press `Esc` to keep your text and finish the link yourself.
+
+Type `[[#` for headings in this note or `[[Project#` for another note.
+Use `|` for custom text, as in `[[Project#Overview|Plan]]`. Save with
+`Ctrl+S` to update backlinks and the graph.
+
 `Ctrl+C`, `Ctrl+X` and `Ctrl+V` copy, cut and paste through the system
 clipboard, so text moves between a note and any other app. Your terminal's own
 paste (`Cmd+V` on macOS, `Ctrl+Shift+V` on most Linux terminals) arrives as one
@@ -218,9 +227,25 @@ keys there too (see [Configuration](#configuration)).
 In the file explorer: `/` filters by name, `s` changes the sort order, `Space`
 folds a folder, and `H`/`L` collapse or expand every folder at once.
 
-In the graph: `hjkl` pans, `+`/`-` zooms, `f` fits the whole graph on screen,
-`Tab`/`Shift+Tab` steps between nodes, `c` recentres on the selection, `L`
-toggles labels, `u` unresolved links, `t` tags, and `r` rebuilds the layout.
+**Exploring the graph.** Save your links with `Ctrl+S`, then open the graph with
+`Ctrl+G`. Search with `/` and press `Enter` to centre a result. Press `Space`
+to browse its connections, including backlinks. The picker shows the best 100
+matches in the current graph. Type more to narrow the list.
+
+| Graph key | Action |
+|---|---|
+| `z` | Switch between the selected note’s neighbourhood and the whole vault |
+| `[` / `]` | Decrease or increase the number of hops in the local graph |
+| Arrows | Select a nearby node in that direction |
+| `Tab` / `Shift+Tab` | Cycle through nodes |
+| `Enter` / `Esc` | Open the selected note or return to the previous editor |
+| `hjkl` / `+` / `-` | Pan or zoom |
+| `c` / `f` | Centre the selection or fit the whole graph |
+| `L` / `u` / `t` / `a` / `o` | Toggle labels, unresolved links, tags, attachments or orphans |
+| `r` | Rebuild the layout |
+
+Opening the graph leaves unsaved edits alone. You can press `Ctrl+S` in the
+graph to save the open note and update its links.
 
 `q` never quits from somewhere you might be typing: in the editor, the chat box
 or a search field it types a `q`, and `Ctrl+Q` is the way out.
@@ -350,7 +375,9 @@ The ribbon icons are buttons, and most of the UI is clickable:
 | A tab's `×`, or a middle click on the tab | Closes it (`●` stands in for `×` while it has unsaved changes) |
 | A diagram's `⧉`, at its top right | Copies it as a picture; a right click copies it as text |
 | Outline / Backlinks / Tags | Switches panel |
-| A graph node | Selects it |
+| Graph node or label | Click to select, drag to reposition |
+| Empty graph space | Drag to pan |
+| Wheel over the graph | Zoom around the pointer |
 | Text in the editor | Places the cursor; drag to select |
 | Scroll wheel | Scrolls the pane under the pointer, not the focused one |
 | `Shift`+wheel, or sideways on a trackpad | Pans the wide tables, code and diagrams of the note you're reading |

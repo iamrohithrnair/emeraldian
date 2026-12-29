@@ -22,6 +22,7 @@ use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::canvas::{Canvas, Context, Line as CanvasLine};
 use ratatui::widgets::{Paragraph, Widget};
+use unicode_width::UnicodeWidthStr;
 
 use emeraldian_core::graph::{Edge, Node, NodeKind, Vec2};
 use emeraldian_theme::Palette;
@@ -67,6 +68,14 @@ pub fn draw(
     area: Rect,
     regions: &mut Regions,
 ) {
+    // A save from the graph may update several tabs. Relayout once on redraw.
+    if app
+        .graph
+        .as_ref()
+        .is_some_and(|g| g.revision != app.index.revision())
+    {
+        app.refresh_graph();
+    }
     let Some(graph) = app.graph.as_mut() else {
         Paragraph::new(Line::from(Span::styled(
             " press Ctrl+G to build the graph",
@@ -97,7 +106,6 @@ pub fn draw(
     }
 
     let focused = app.focus == Focus::Graph;
-    let show_labels = app.config.graph.show_labels;
 
     // The legend gets a row of its own rather than being painted over the
     // canvas, so a node never ends up half-hidden behind it.
@@ -116,6 +124,8 @@ pub fn draw(
 
     let (x_bounds, y_bounds) = viewport(graph, canvas_area);
     regions.graph = Some((canvas_area, x_bounds, y_bounds));
+    regions.graph_cells = std::mem::take(&mut app.regions.graph_cells);
+    regions.graph_cells.clear();
 
     let simulation = &graph.simulation;
     let selected = graph.selected;
@@ -167,11 +177,15 @@ pub fn draw(
 
     frame.render_widget(canvas, canvas_area);
 
-    draw_nodes(frame, app, palette, canvas_area, x_bounds, y_bounds);
-
-    if show_labels {
-        draw_labels(frame, app, palette, canvas_area, x_bounds, y_bounds);
-    }
+    draw_nodes(
+        frame,
+        app,
+        palette,
+        canvas_area,
+        x_bounds,
+        y_bounds,
+        &mut regions.graph_cells,
+    );
     draw_legend(frame, app, palette, legend_row, focused);
 }
 
@@ -200,49 +214,46 @@ fn viewport(graph: &GraphView, area: Rect) -> ([f64; 2], [f64; 2]) {
     )
 }
 
-/// Draws one glyph per node, over the edges the canvas has already painted.
+/// Resolve collisions once. The mouse and label layout use the same cells
+/// as the painted nodes, even when hundreds of notes share a pixel.
 fn draw_nodes(
     frame: &mut Frame,
     app: &App,
     palette: &Palette,
     area: Rect,
-    x_bounds: [f64; 2],
-    y_bounds: [f64; 2],
+    xb: [f64; 2],
+    yb: [f64; 2],
+    cells: &mut Vec<usize>,
 ) {
-    let Some(graph) = app.graph.as_ref() else {
-        return;
-    };
-    let nodes = &graph.simulation.graph.nodes;
-
-    // Resolved once rather than per node: asking whether each of five thousand
-    // nodes appears in the selection's adjacency list is a scan per node, and
-    // this runs every frame while the layout settles.
-    let mut is_neighbor = vec![false; nodes.len()];
-    if let Some(selected) = graph.selected {
-        for &neighbor in graph.simulation.graph.neighbors(selected) {
-            if let Some(flag) = is_neighbor.get_mut(neighbor) {
-                *flag = true;
+    let Some(view) = &app.graph else { return };
+    let graph = &view.simulation.graph;
+    let mut neighbor = vec![false; graph.nodes.len()];
+    if let Some(i) = view.selected {
+        for &n in graph.neighbors(i) {
+            neighbor[n] = true;
+        }
+    }
+    let priority = |i: usize| (view.selected == Some(i), neighbor[i], graph.nodes[i].degree);
+    let width = usize::from(area.width);
+    cells.resize(width * usize::from(area.height), 0);
+    let offset = |x: u16, y: u16| usize::from(y - area.y) * width + usize::from(x - area.x);
+    for (i, n) in graph.nodes.iter().enumerate() {
+        if let Some((x, y)) = project(n.pos, area, xb, yb) {
+            let slot = &mut cells[offset(x, y)];
+            if *slot == 0 || priority(i) > priority(*slot - 1) {
+                *slot = i + 1;
             }
         }
     }
-
-    // Least-connected first, so that when two nodes fall in the same cell the
-    // one that better orients the reader is the one left showing.
-    let mut order: Vec<usize> = (0..nodes.len()).collect();
-    order.sort_by_key(|&i| nodes[i].degree);
-
-    for index in order {
-        let node = &nodes[index];
-        let Some((x, y)) = project(node.pos, area, x_bounds, y_bounds) else {
-            continue;
-        };
-
-        let is_selected = graph.selected == Some(index);
-        let is_neighbor = is_neighbor[index];
-
-        let color = if is_selected {
+    let mut labels = Vec::new();
+    for (pos, &id) in cells.iter().enumerate() {
+        let Some(i) = id.checked_sub(1) else { continue };
+        let (x, y) = (area.x + (pos % width) as u16, area.y + (pos / width) as u16);
+        let node = &graph.nodes[i];
+        let selected = view.selected == Some(i);
+        let color = if selected {
             palette.graph_node_focused
-        } else if is_neighbor {
+        } else if neighbor[i] {
             palette.graph_node_neighbor
         } else {
             match node.kind {
@@ -251,91 +262,69 @@ fn draw_nodes(
                 NodeKind::Tag => palette.graph_node_tag,
             }
         };
-        let mut style = Style::default().fg(color);
-        if is_selected {
-            style = style.add_modifier(Modifier::BOLD);
+        let cell = &mut frame.buffer_mut()[(x, y)];
+        cell.set_char(glyph(node)).set_fg(color);
+        if selected {
+            cell.set_style(Style::default().add_modifier(Modifier::BOLD));
         }
-
-        frame
-            .buffer_mut()
-            .set_string(x, y, glyph(node).to_string(), style);
-    }
-}
-
-fn draw_labels(
-    frame: &mut Frame,
-    app: &App,
-    palette: &Palette,
-    area: Rect,
-    x_bounds: [f64; 2],
-    y_bounds: [f64; 2],
-) {
-    let Some(graph) = app.graph.as_ref() else {
-        return;
-    };
-    let nodes = &graph.simulation.graph.nodes;
-
-    // Every node is reserved before any label is placed, so a label never
-    // covers the thing it names — or one of its neighbours. A node is exactly
-    // one cell, which is what leaves enough room for most labels to land.
-    let mut occupied: Vec<Rect> = Vec::new();
-    for node in nodes {
-        if let Some((x, y)) = project(node.pos, area, x_bounds, y_bounds) {
-            occupied.push(Rect {
-                x,
-                y,
-                width: 1,
-                height: 1,
-            });
+        if app.config.graph.show_labels {
+            labels.push((i, x, y));
         }
     }
 
-    // Draw the best-connected nodes first so that when space runs out, the
-    // labels that survive are the ones that orient the reader.
-    let mut order: Vec<usize> = (0..nodes.len()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(nodes[i].degree));
-
+    // Sort visible cells only. Try the opposite side when another node,
+    // a label or the edge of the pane blocks the usual row below the glyph.
+    labels.sort_unstable_by_key(|&(i, _, _)| std::cmp::Reverse(priority(i)));
     let mut drawn = 0;
-
-    for index in order {
+    for (i, x, y) in labels {
         if drawn >= MAX_LABELS {
             break;
         }
-        let node = &nodes[index];
-        let selected = graph.selected == Some(index);
-
-        let Some((x, y)) = project(node.pos, area, x_bounds, y_bounds) else {
-            continue;
-        };
-
-        let label = truncate(&node.label, 18);
-        let width = label.chars().count() as u16;
-        // Centring the label on the node can push it past the pane's left edge,
-        // where it would be drawn over the neighbouring pane; clamp instead.
-        let rect = Rect {
-            x: x.saturating_sub(width / 2).max(area.x),
-            y: y.saturating_add(1),
-            width,
-            height: 1,
-        };
-        if rect.x + rect.width > area.x + area.width || rect.y >= area.y + area.height {
+        let selected = view.selected == Some(i);
+        let label = truncate(
+            &graph.nodes[i].label,
+            usize::from(area.width.min(if selected { 32 } else { 18 })),
+        );
+        let len = label.width() as u16;
+        if len == 0 {
             continue;
         }
-        // Overlapping labels are worse than missing ones.
-        if occupied.iter().any(|r| r.intersects(rect)) {
-            continue;
+        let left = x.saturating_sub(len / 2).clamp(area.x, area.right() - len);
+        let candidates = [
+            (left, y + 1),
+            (left, y.saturating_sub(1)),
+            (x + 2, y),
+            (x.saturating_sub(len + 1), y),
+        ];
+        for (lx, ly) in candidates {
+            if lx < area.x
+                || lx.saturating_add(len) > area.right()
+                || ly < area.y
+                || ly >= area.bottom()
+            {
+                continue;
+            }
+            let start = offset(lx, ly);
+            let span = &mut cells[start..start + usize::from(len)];
+            if span.iter().any(|&v| v != 0) {
+                continue;
+            }
+            span.fill(i + 1);
+            let style = if selected {
+                Style::default()
+                    .fg(palette.graph_label_focused)
+                    .add_modifier(Modifier::BOLD)
+            } else if neighbor[i] {
+                Style::default().fg(palette.graph_node_neighbor)
+            } else {
+                Style::default().fg(palette.graph_label)
+            };
+            frame
+                .buffer_mut()
+                .set_stringn(lx, ly, &label, len as usize, style);
+            drawn += 1;
+            break;
         }
-
-        let style = if selected {
-            Style::default()
-                .fg(palette.graph_label_focused)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(palette.graph_label)
-        };
-        frame.buffer_mut().set_string(rect.x, rect.y, &label, style);
-        occupied.push(rect);
-        drawn += 1;
     }
 }
 
@@ -392,32 +381,53 @@ fn draw_legend(frame: &mut Frame, app: &App, palette: &Palette, area: Rect, focu
     let nodes = graph.simulation.graph.nodes.len();
     let edges = graph.simulation.graph.edges.len();
     let mut text = format!(
-        " {nodes} nodes  {edges} links  ·  {zoom:.0}%",
-        zoom = graph.zoom * 100.0
+        " {nodes} node{}  {edges} link{}  ·  {:.0}%",
+        if nodes == 1 { "" } else { "s" },
+        if edges == 1 { "" } else { "s" },
+        graph.zoom * 100.0
     );
     if let Some(selected) = graph
         .selected
         .and_then(|i| graph.simulation.graph.nodes.get(i))
     {
-        text.push_str(&format!("  ·  {}", truncate(&selected.label, 24)));
+        let name = match selected.kind {
+            NodeKind::Note(id) => app
+                .index
+                .note(id)
+                .map_or(selected.label.as_str(), |n| n.meta.rel.as_str()),
+            _ => &selected.label,
+        };
+        text = format!(
+            " {}  ·  {} linked  ·{}",
+            truncate(name, 24),
+            selected.degree,
+            text
+        );
     }
     if graph.local_root.is_some() {
-        text.push_str("  ·  local");
+        text = format!(" local {}  ·{}", app.config.graph.local_depth, text);
+    }
+    if app.active().is_some_and(|tab| tab.is_modified()) {
+        text = format!(" ^S update links  ·{text}");
     }
     if !graph.simulation.is_settled() {
         text.push_str("  ·  settling…");
     }
     // The key list lives in the hint bar; repeating it here just crowds the
     // canvas.
-    let _ = focused;
-
     let width = area.width as usize;
     let padded = format!("{text:<width$}");
     frame.buffer_mut().set_string(
         area.x,
         area.y,
         truncate(&padded, width),
-        Style::default().fg(palette.text_faint).bg(palette.graph_bg),
+        Style::default()
+            .fg(if focused {
+                palette.text_muted
+            } else {
+                palette.text_faint
+            })
+            .bg(palette.graph_bg),
     );
 }
 

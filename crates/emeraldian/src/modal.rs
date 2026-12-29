@@ -18,6 +18,8 @@ pub enum PickerKind {
     Vaults,
     Search,
     Find,
+    Graph,
+    Connections,
     Providers,
     Models,
 }
@@ -32,6 +34,8 @@ impl PickerKind {
             Self::Vaults => "Open vault",
             Self::Search => "Search",
             Self::Find => "Find in note",
+            Self::Graph => "Find graph node",
+            Self::Connections => "Linked nodes",
             Self::Providers => "Assistant provider",
             Self::Models => "Model",
         }
@@ -46,6 +50,8 @@ impl PickerKind {
             Self::Vaults => "Filter vaults…",
             Self::Search => "Search all notes…",
             Self::Find => "Find in this note…",
+            Self::Graph => "Find a node by name or path…",
+            Self::Connections => "Filter linked nodes…",
             Self::Providers => "Filter providers…",
             Self::Models => "Filter models…",
         }
@@ -99,7 +105,10 @@ impl Picker {
             matches: Vec::new(),
             selected: 0,
             scroll: 0,
-            live: matches!(kind, PickerKind::Search | PickerKind::Find),
+            live: matches!(
+                kind,
+                PickerKind::Search | PickerKind::Find | PickerKind::Graph | PickerKind::Connections
+            ),
         };
         picker.refilter();
         picker

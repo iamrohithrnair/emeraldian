@@ -334,8 +334,12 @@ fn hints_for(app: &App) -> &'static [(&'static str, &'static str)] {
                 ("Esc", "cancel"),
             ],
         }
-    } else if app.view == View::Graph {
+    } else if app.focus == Focus::Graph {
         &[
+            ("/", "find"),
+            ("Space", "links"),
+            ("z", "local/global"),
+            ("[ ]", "depth"),
             ("↑↓←→", "walk"),
             ("hjkl", "pan"),
             ("+/-", "zoom"),

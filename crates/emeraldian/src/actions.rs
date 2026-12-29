@@ -305,7 +305,11 @@ pub fn dispatch(app: &mut App, action: Action) {
                 Focus::Note | Focus::Graph => true,
             };
             if available {
-                app.focus = target;
+                app.focus = if matches!(target, Focus::Note | Focus::Graph) {
+                    app.main_focus()
+                } else {
+                    target
+                };
             } else {
                 app.info("that pane is closed");
             }
@@ -359,6 +363,7 @@ pub fn dispatch(app: &mut App, action: Action) {
                         editor.insert_str("[[]]");
                         editor.move_left(false);
                         editor.move_left(false);
+                        crate::wikilink::open(app);
                     }
                 }
             } else {
@@ -431,6 +436,12 @@ pub fn dispatch(app: &mut App, action: Action) {
 
         // ---- views ------------------------------------------------------
         Action::ToggleMode => {
+            if app.view == View::Graph {
+                dispatch(app, Action::OpenNotesView);
+                if app.active_note().is_none() || app.editing() {
+                    return;
+                }
+            }
             // Switching out of the editor saves, so the reading view never
             // shows something different from what's on disk.
             let should_save = app
@@ -489,11 +500,7 @@ pub fn dispatch(app: &mut App, action: Action) {
         Action::ToggleFocusMode => {
             app.focus_mode = !app.focus_mode;
             if app.focus_mode && app.focus != Focus::Chat {
-                app.focus = if app.view == View::Graph {
-                    Focus::Graph
-                } else {
-                    Focus::Note
-                };
+                app.focus = app.main_focus();
             }
         }
         // Asking for a sidebar while in focus mode means wanting it back: the
@@ -504,7 +511,7 @@ pub fn dispatch(app: &mut App, action: Action) {
             }
             app.config.ui.show_left_sidebar = !app.config.ui.show_left_sidebar;
             if !app.config.ui.show_left_sidebar && app.focus == Focus::Explorer {
-                app.focus = Focus::Note;
+                app.focus = app.main_focus();
             }
         }
         Action::ToggleRightSidebar => {
@@ -513,7 +520,7 @@ pub fn dispatch(app: &mut App, action: Action) {
             }
             app.config.ui.show_right_sidebar = !app.config.ui.show_right_sidebar;
             if !app.config.ui.show_right_sidebar && app.focus == Focus::Sidebar {
-                app.focus = Focus::Note;
+                app.focus = app.main_focus();
             }
         }
         Action::ToggleChat => {
@@ -524,7 +531,7 @@ pub fn dispatch(app: &mut App, action: Action) {
             app.focus = if app.config.ui.show_chat {
                 Focus::Chat
             } else {
-                Focus::Note
+                app.main_focus()
             };
         }
         Action::ToggleRibbon => app.config.ui.show_ribbon = !app.config.ui.show_ribbon,
@@ -533,6 +540,12 @@ pub fn dispatch(app: &mut App, action: Action) {
         Action::CycleSidePanel => {
             app.side_panel = app.side_panel.next();
             app.side_selected = 0;
+        }
+        Action::FocusGraphNode(i) => {
+            if let Some(graph) = app.graph.as_mut() {
+                graph.focus_node(i);
+                app.focus = Focus::Graph;
+            }
         }
         Action::OpenGraph => app.open_graph(None),
         Action::OpenLocalGraph => {
@@ -593,8 +606,7 @@ pub fn dispatch(app: &mut App, action: Action) {
             }
         }
         Action::GotoLine { line, column, text } => {
-            app.view = View::Notes;
-            app.focus = Focus::Note;
+            dispatch(app, Action::OpenNotesView);
             if app.editing() && app.config.editor.vim {
                 crate::vim::land_on(app, line, column, &text);
             } else if app.editing() {
@@ -902,10 +914,73 @@ fn store_key(app: &mut App, provider: &str, key: &str) {
 /// list, after the query has changed.
 pub fn update_live(app: &mut App) {
     match app.modal.as_ref() {
+        Some(Modal::Picker(picker))
+            if matches!(picker.kind, PickerKind::Graph | PickerKind::Connections) =>
+        {
+            update_graph_picker(app)
+        }
         Some(Modal::Picker(picker)) if picker.kind == PickerKind::Search => update_search(app),
         Some(Modal::Picker(picker)) if picker.kind == PickerKind::Find => update_find(app),
         _ => {}
     }
+}
+
+// Search the displayed graph, including tags and unresolved links. Only the
+// highest ranked results need owned strings, even in a very large vault.
+pub(crate) fn update_graph_picker(app: &mut App) {
+    use emeraldian_core::graph::NodeKind;
+    use std::{cmp::Reverse, collections::BinaryHeap};
+    let (Some(view), Some(Modal::Picker(picker))) = (&app.graph, &mut app.modal) else {
+        return;
+    };
+    if !matches!(picker.kind, PickerKind::Graph | PickerKind::Connections) {
+        return;
+    }
+    let graph = &view.simulation.graph;
+    let query = picker.query.trim().to_lowercase();
+    let detail = |i: usize| match graph.nodes[i].kind {
+        NodeKind::Note(id) => app.index.note(id).map_or("", |n| n.meta.rel.as_str()),
+        NodeKind::Tag => "tag",
+        NodeKind::Attachment => "attachment",
+        NodeKind::Unresolved => "unresolved",
+    };
+    let mut best = BinaryHeap::new();
+    let mut consider = |i: usize| {
+        let node = &graph.nodes[i];
+        let score = if query.is_empty() {
+            Some(0)
+        } else {
+            search::completion_score(&query, &node.label)
+                .or_else(|| search::completion_score(&query, detail(i)).map(|s| s - 8))
+        };
+        if let Some(score) = score {
+            let item = Reverse((score, node.degree, Reverse(i)));
+            if best.len() < 100 {
+                best.push(item);
+            } else if let Some(mut worst) = best.peek_mut()
+                && item < *worst
+            {
+                *worst = item;
+            }
+        }
+    };
+    if picker.kind == PickerKind::Connections {
+        if let Some(selected) = view.selected {
+            for &i in graph.neighbors(selected) {
+                consider(i);
+            }
+        }
+    } else {
+        (0..graph.nodes.len()).for_each(consider);
+    }
+    picker.set_entries(
+        best.into_sorted_vec()
+            .into_iter()
+            .map(|Reverse((_, _, Reverse(i)))| {
+                Entry::new(&graph.nodes[i].label, detail(i), Action::FocusGraphNode(i))
+            })
+            .collect(),
+    );
 }
 
 /// The lines of the open note that contain the query, for `Ctrl+F`.
