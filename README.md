@@ -466,7 +466,10 @@ are only *linked to* appear as hollow nodes, usually the most useful thing on
 the screen, since they're the notes you meant to write. `Ctrl+Shift+G` shows the
 neighbourhood of the open note.
 
-**Themes.** Obsidian's own light and dark, plus Catppuccin, Tokyo Night,
+**Themes.** Open `Ctrl+P` → **Change theme**. Preview with ↑/↓ or the mouse
+wheel, press Enter to apply, or Esc to keep your current theme.
+
+Choose from Obsidian's own light and dark, Catppuccin, Tokyo Night,
 Gruvbox, Nord, Solarized, Dracula, Rosé Pine, Everforest, and a `terminal` theme
 that inherits your terminal's palette. Drop a TOML file in the themes directory
 to add your own; unset colours inherit from whichever theme it `extends`.

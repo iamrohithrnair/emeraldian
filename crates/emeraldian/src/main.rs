@@ -913,6 +913,13 @@ fn handle_pan(app: &mut App, point: (u16, u16), delta: isize) -> bool {
 
 /// Scrolls whichever pane is under the pointer, not whichever has focus.
 fn handle_scroll(app: &mut App, point: (u16, u16), delta: isize) -> bool {
+    if let Some(modal::Modal::Picker(picker)) = &mut app.modal
+        && picker.kind == modal::PickerKind::Themes
+    {
+        let previous = picker.selected;
+        picker.move_selection(delta.signum());
+        return picker.selected != previous;
+    }
     if let Some((rect, _)) = app.regions.explorer
         && hit(rect, point)
     {
