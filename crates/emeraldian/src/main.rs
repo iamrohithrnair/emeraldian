@@ -29,6 +29,7 @@ mod tools;
 mod ui;
 mod update;
 mod vim;
+mod wikilink;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -537,6 +538,7 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
                     }
                 }
                 Event::Paste(text) => {
+                    app.completion = None;
                     keys::paste(app, &text);
                     needs_redraw = true;
                 }
@@ -605,6 +607,9 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
 fn handle_mouse(app: &mut App, mouse: crossterm::event::MouseEvent) -> bool {
     use crossterm::event::{MouseButton, MouseEventKind};
 
+    if matches!(mouse.kind, MouseEventKind::Down(_)) {
+        app.completion = None;
+    }
     let point = (mouse.column, mouse.row);
 
     match mouse.kind {
@@ -671,8 +676,11 @@ fn graph_point(
     y_bounds: [f64; 2],
     (x, y): (u16, u16),
 ) -> emeraldian_core::graph::Vec2 {
-    let fx = f64::from(x.saturating_sub(rect.x)) / f64::from(rect.width.max(1));
-    let fy = f64::from(y.saturating_sub(rect.y)) / f64::from(rect.height.max(1));
+    // Aim at the centre of the braille cell, using the canvas's dot grid.
+    let fx = (2.0 * f64::from(x.saturating_sub(rect.x)) + 0.5)
+        / (2.0 * f64::from(rect.width.max(1)) - 1.0);
+    let fy = (4.0 * f64::from(y.saturating_sub(rect.y)) + 1.5)
+        / (4.0 * f64::from(rect.height.max(1)) - 1.0);
     emeraldian_core::graph::Vec2::new(
         (x_bounds[0] + fx * (x_bounds[1] - x_bounds[0])) as f32,
         // Canvas y grows upward, terminal rows grow downward.
@@ -688,30 +696,17 @@ fn drag_graph_node(app: &mut App, point: (u16, u16)) -> bool {
         return false;
     };
 
-    // The grab happens on the first drag event rather than on the click, so a
-    // plain click still just selects.
-    let held = match graph.dragging {
-        Some(node) => node,
-        None => {
-            if !hit(rect, point) {
-                return false;
-            }
-            let radius = ((x_bounds[1] - x_bounds[0]) / 20.0) as f32;
-            let Some(node) = graph
-                .simulation
-                .nearest(graph_point(rect, x_bounds, y_bounds, point), radius)
-            else {
-                return false;
-            };
-            graph.dragging = Some(node);
-            graph.selected = Some(node);
-            node
-        }
+    let Some((anchor, node)) = graph.press else {
+        return false;
     };
-
-    graph
-        .simulation
-        .drag(held, graph_point(rect, x_bounds, y_bounds, point));
+    let target = graph_point(rect, x_bounds, y_bounds, point);
+    if let Some(node) = node {
+        graph.dragging = Some(node);
+        graph.simulation.drag(node, target);
+    } else {
+        graph.center.x += anchor.x - target.x;
+        graph.center.y += anchor.y - target.y;
+    }
     true
 }
 
@@ -719,6 +714,7 @@ fn release_graph_node(app: &mut App) -> bool {
     let Some(graph) = app.graph.as_mut() else {
         return false;
     };
+    graph.press = None;
     let Some(node) = graph.dragging.take() else {
         return false;
     };
@@ -831,17 +827,22 @@ fn handle_click(app: &mut App, point: (u16, u16)) -> bool {
         return true;
     }
 
-    // In the graph, a click selects the node nearest the pointer.
+    // Select the visible glyph or label, even in a crowded cluster.
     if let Some((rect, x_bounds, y_bounds)) = app.regions.graph
         && hit(rect, point)
     {
         app.focus = app::Focus::Graph;
         if let Some(graph) = app.graph.as_mut() {
-            // Generous radius: a node is a few characters wide on screen.
-            let radius = ((x_bounds[1] - x_bounds[0]) / 20.0) as f32;
-            let target = graph_point(rect, x_bounds, y_bounds, point);
-            if let Some(node) = graph.simulation.nearest(target, radius) {
-                graph.selected = Some(node);
+            let cell = usize::from(point.1 - rect.y) * usize::from(rect.width)
+                + usize::from(point.0 - rect.x);
+            let node = app
+                .regions
+                .graph_cells
+                .get(cell)
+                .and_then(|n| n.checked_sub(1));
+            graph.press = Some((graph_point(rect, x_bounds, y_bounds, point), node));
+            if let Some(i) = node {
+                graph.selected = Some(i);
             }
         }
         return true;
@@ -850,11 +851,7 @@ fn handle_click(app: &mut App, point: (u16, u16)) -> bool {
     if let Some(rect) = app.regions.main
         && hit(rect, point)
     {
-        app.focus = if app.view == View::Graph {
-            app::Focus::Graph
-        } else {
-            app::Focus::Note
-        };
+        app.focus = app.main_focus();
         return true;
     }
 
@@ -928,6 +925,21 @@ fn handle_scroll(app: &mut App, point: (u16, u16), delta: isize) -> bool {
     {
         app.chat.follow = delta > 0;
         app.chat.scroll = (app.chat.scroll as isize + delta).max(0) as usize;
+        return true;
+    }
+    if let Some(graph) = app.graph.as_mut() {
+        let Some((rect, xb, yb)) = app.regions.graph else {
+            return false;
+        };
+        if !hit(rect, point) {
+            return false;
+        }
+        let anchor = graph_point(rect, xb, yb, point);
+        let old = graph.zoom;
+        graph.zoom_by(if delta < 0 { 1.25 } else { 0.8 });
+        let shift = 1.0 - old / graph.zoom;
+        graph.center.x += (anchor.x - graph.center.x) * shift;
+        graph.center.y += (anchor.y - graph.center.y) * shift;
         return true;
     }
     // While editing, the note's scroll offset lives on the editor — it counts
@@ -1662,6 +1674,78 @@ mod tests {
             Some(0),
             "clicking a node selects it"
         );
+    }
+
+    #[test]
+    fn graph_wheel_and_drag_use_the_painted_cells_and_leave_the_note_alone() {
+        let (_v, mut app) = demo();
+        app.active_mut().unwrap().scroll = 7;
+        app.open_graph(None);
+        lay_out(&mut app);
+        let (rect, xb, yb) = app.regions.graph.unwrap();
+        let point = (rect.x + 4, rect.y + 3);
+        let before = graph_point(rect, xb, yb, point);
+        assert!(scroll(&mut app, point.0, point.1, true));
+        assert_eq!(app.active().unwrap().scroll, 7);
+        assert!(app.graph.as_ref().unwrap().zoom > 1.0);
+        lay_out(&mut app);
+        let (_, xb, yb) = app.regions.graph.unwrap();
+        let after = graph_point(rect, xb, yb, point);
+        assert!((before.x - after.x).abs() < 0.001 && (before.y - after.y).abs() < 0.001);
+        let empty = app
+            .regions
+            .graph_cells
+            .iter()
+            .position(|&v| v == 0)
+            .unwrap();
+        let x = rect.x + (empty % rect.width as usize) as u16;
+        let y = rect.y + (empty / rect.width as usize) as u16;
+        let center = app.graph.as_ref().unwrap().center;
+        assert!(click(&mut app, x, y));
+        assert!(drag_graph_node(&mut app, (x + 2, y)));
+        assert_ne!(app.graph.as_ref().unwrap().center, center);
+        release_graph_node(&mut app);
+        app.graph.as_mut().unwrap().fit();
+        lay_out(&mut app);
+        let hits: Vec<_> = app
+            .regions
+            .graph_cells
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| **id == 1)
+            .collect();
+        assert!(
+            hits.len() > 1,
+            "label and glyph should both select the note"
+        );
+        let at = hits[1].0;
+        assert!(click(
+            &mut app,
+            rect.x + (at % rect.width as usize) as u16,
+            rect.y + (at / rect.width as usize) as u16
+        ));
+        assert!(drag_graph_node(&mut app, point));
+        assert_eq!(app.graph.as_ref().unwrap().dragging, Some(0));
+        assert!(release_graph_node(&mut app));
+        assert!(!app.graph.as_ref().unwrap().simulation.graph.nodes[0].pinned);
+    }
+
+    #[test]
+    fn graph_uses_saved_links_and_keeps_the_edit_buffer() {
+        let (_v, mut app) = demo();
+        app.active_mut().unwrap().mode = app::Mode::Editing;
+        let editor = app.editor_mut().unwrap();
+        editor.insert_str("[[Gamma]]\n");
+        let at = editor.cursor();
+        app.open_graph(None);
+        lay_out(&mut app);
+        assert_eq!(app.graph.as_ref().unwrap().simulation.graph.edges.len(), 1);
+        app.save_tab(app.active_tab.unwrap());
+        lay_out(&mut app);
+        assert_eq!(app.graph.as_ref().unwrap().simulation.graph.edges.len(), 2);
+        keys::handle(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.editor_mut().unwrap().cursor(), at);
+        assert!(app.editor_mut().unwrap().text().starts_with("[[Gamma]]"));
     }
 
     #[test]

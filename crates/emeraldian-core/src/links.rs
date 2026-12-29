@@ -111,6 +111,16 @@ fn mask_inline_code(line: &str) -> String {
     out
 }
 
+/// Check a freshly typed opener using the same code and escape rules as indexing.
+#[must_use]
+pub fn wiki_opener(lines: &[String], line: usize, prefix: &str) -> bool {
+    let mut fence = FenceState::default();
+    for raw in &lines[..line] {
+        fence.accept(raw);
+    }
+    fence.accept(prefix) && mask_inline_code(prefix).ends_with("[[")
+}
+
 /// Extracts every link in a note body, in document order.
 #[must_use]
 pub fn extract_links(body: &str) -> Vec<LinkRef> {
@@ -295,10 +305,15 @@ fn is_tag_char(c: char) -> bool {
 /// rare in Obsidian vaults, which use `#` throughout.
 #[must_use]
 pub fn extract_headings(body: &str) -> Vec<Heading> {
+    headings_from_lines(body.lines())
+}
+
+/// Also accepts an open editor buffer without joining its lines into a copy.
+pub fn headings_from_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Heading> {
     let mut headings = Vec::new();
     let mut fence = FenceState::default();
 
-    for (line_no, raw) in body.lines().enumerate() {
+    for (line_no, raw) in lines.enumerate() {
         if !fence.accept(raw) {
             continue;
         }

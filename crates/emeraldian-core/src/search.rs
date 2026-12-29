@@ -38,42 +38,45 @@ const MAX_LEADING_PENALTY: i32 = -12;
 /// the behavior of every editor's fuzzy finder, so it needs no explaining.
 #[must_use]
 pub fn fuzzy_match(query: &str, candidate: &str) -> Option<FuzzyMatch> {
-    if query.is_empty() {
-        return Some(FuzzyMatch {
-            score: 0,
-            positions: Vec::new(),
-        });
-    }
-
-    let case_sensitive = query.chars().any(char::is_uppercase);
-    let normalize = |c: char| {
-        if case_sensitive {
-            c
-        } else {
-            c.to_ascii_lowercase()
-        }
-    };
-
-    let cand: Vec<(usize, char)> = candidate.char_indices().collect();
+    let sensitive = query.chars().any(char::is_uppercase);
     let mut positions = Vec::new();
+    let score = score_query(query, candidate, sensitive, |pos| positions.push(pos))?;
+    Some(FuzzyMatch { score, positions })
+}
+
+/// Scores a lowercased completion query without collecting highlight offsets.
+#[must_use]
+pub fn completion_score(query: &str, candidate: &str) -> Option<i32> {
+    score_query(query, candidate, false, |_| {})
+}
+
+fn score_query(
+    query: &str,
+    candidate: &str,
+    sensitive: bool,
+    mut record: impl FnMut(usize),
+) -> Option<i32> {
+    let mut chars = candidate.char_indices().enumerate();
+    let mut prev = ' ';
     let mut score = 0;
-    let mut cand_idx = 0;
     let mut last_match: Option<usize> = None;
-
-    for qc in query.chars() {
-        if qc.is_whitespace() {
-            continue;
+    for qc in query.chars().filter(|c| !c.is_whitespace()) {
+        let (found, byte_pos, before, cur) = loop {
+            let (i, (pos, c)) = chars.next()?;
+            let before = prev;
+            prev = c;
+            if c == qc
+                || (!sensitive
+                    && (c.eq_ignore_ascii_case(&qc)
+                        || (!c.is_ascii() && c.to_lowercase().next() == Some(qc))))
+            {
+                break (i, pos, before, c);
+            }
+        };
+        record(byte_pos);
+        if last_match.is_none() {
+            score += ((byte_pos as i32) * PENALTY_LEADING).max(MAX_LEADING_PENALTY);
         }
-        let qc = normalize(qc);
-
-        let found = cand[cand_idx..]
-            .iter()
-            .position(|&(_, c)| normalize(c) == qc)
-            .map(|offset| cand_idx + offset)?;
-
-        let (byte_pos, _) = cand[found];
-        positions.push(byte_pos);
-
         score += SCORE_MATCH;
 
         if last_match == Some(found.wrapping_sub(1)) {
@@ -88,25 +91,16 @@ pub fn fuzzy_match(query: &str, candidate: &str) -> Option<FuzzyMatch> {
         if found == 0 {
             score += SCORE_PREFIX;
         } else {
-            let prev = cand[found - 1].1;
-            let cur = cand[found].1;
-            if matches!(prev, ' ' | '/' | '-' | '_' | '.' | '\\') {
+            if matches!(before, ' ' | '/' | '-' | '_' | '.' | '\\') {
                 score += SCORE_WORD_START;
-            } else if prev.is_lowercase() && cur.is_uppercase() {
+            } else if before.is_lowercase() && cur.is_uppercase() {
                 score += SCORE_CAMEL;
             }
         }
 
         last_match = Some(found);
-        cand_idx = found + 1;
     }
-
-    // A match deep inside a long name is worth less than one near the start.
-    if let Some(&first) = positions.first() {
-        score += ((first as i32) * PENALTY_LEADING).max(MAX_LEADING_PENALTY);
-    }
-
-    Some(FuzzyMatch { score, positions })
+    Some(score)
 }
 
 /// A note matching a quick-switcher query.

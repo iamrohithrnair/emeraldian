@@ -79,6 +79,7 @@ pub fn handle(app: &mut App, key: KeyEvent) {
         return;
     }
 
+    app.completion = None;
     // A key moved in `[keys]` is matched first, and `cmd` there is `Ctrl`.
     let as_ctrl = KeyEvent {
         modifiers: (key.modifiers - KeyModifiers::SUPER) | KeyModifiers::CONTROL,
@@ -118,12 +119,14 @@ fn route(app: &mut App, key: KeyEvent, command: bool) {
     // out would stop working at exactly the moment a new user goes looking for
     // it. Dispatching closes the overlay on the way past.
     if key.code == KeyCode::F(4) && !key.modifiers.contains(KeyModifiers::CONTROL) {
+        app.completion = None;
         dispatch(app, Action::ToggleVimMode);
         return;
     }
 
     let typed = altgr_as_text(key);
     if app.modal.is_some() {
+        app.completion = None;
         handle_modal(app, typed);
         return;
     }
@@ -133,7 +136,11 @@ fn route(app: &mut App, key: KeyEvent, command: bool) {
     // stand: Normal mode would otherwise read it as a plain `e`. Matched as
     // pressed, so a chord chosen with both `Ctrl` and `Alt` still works.
     if let Some(action) = app.keymap.action_for(&normalize_legacy_ctrl(app, key)) {
+        app.completion = None;
         dispatch(app, action);
+        return;
+    }
+    if app.completion.is_some() && crate::wikilink::handle(app, typed) {
         return;
     }
     let key = typed;
@@ -455,7 +462,7 @@ fn handle_global(app: &mut App, key: KeyEvent) -> bool {
 /// without typing, and have `>` and `<` for indenting, so like the reading view
 /// they let `Tab` move on to the next pane. A note left in edit mode while
 /// another pane has the focus isn't being typed in either.
-fn typing_in_note(app: &App) -> bool {
+pub(crate) fn typing_in_note(app: &App) -> bool {
     app.focus == Focus::Note
         && app.editing()
         && (!app.config.editor.vim || app.vim.mode == crate::vim::VimMode::Insert)
@@ -845,7 +852,12 @@ fn handle_editing(app: &mut App, key: KeyEvent) {
         // go back and forward through the notes visited.
         KeyCode::Left if typing && mac && alt => editor.move_word_left(shift),
         KeyCode::Right if typing && mac && alt => editor.move_word_right(shift),
-        KeyCode::Char(ch) if !ctrl => editor.insert_char(ch),
+        KeyCode::Char(ch) if !ctrl => {
+            editor.insert_char(ch);
+            if typing && ch == '[' {
+                crate::wikilink::open(app);
+            }
+        }
         KeyCode::Enter => editor.newline(),
         KeyCode::Tab => editor.tab(true),
         KeyCode::BackTab => editor.tab(false),
@@ -983,7 +995,7 @@ pub(crate) fn activate_sidebar(app: &mut App) {
             if let Some(editor) = app.editor_mut() {
                 editor.goto(line, 0);
             }
-            app.focus = Focus::Note;
+            dispatch(app, Action::OpenNotesView);
         }
         Some(SidebarTarget::Note(id)) => app.open_note(id),
         Some(SidebarTarget::Tag(tag)) => {
@@ -1043,7 +1055,7 @@ fn handle_chat(app: &mut App, key: KeyEvent) {
             app.chat.scroll += 3;
             app.chat.follow = true;
         }
-        KeyCode::Esc => app.focus = Focus::Note,
+        KeyCode::Esc => app.focus = app.main_focus(),
         _ => {}
     }
 }
@@ -1107,7 +1119,7 @@ fn handle_graph(app: &mut App, key: KeyEvent) {
         return;
     };
     // Pan speed scales with zoom so it feels constant on screen.
-    let step = 20.0 / graph.zoom;
+    let step = graph.span * 0.1 / graph.zoom;
 
     match key.code {
         KeyCode::Char('h') => graph.center.x -= step,
@@ -1156,6 +1168,62 @@ fn handle_graph(app: &mut App, key: KeyEvent) {
                 _ => app.info("select a node first; Tab cycles through them"),
             }
         }
+        KeyCode::Char('/' | ' ') if !ctrl => {
+            let kind = if key.code == KeyCode::Char(' ') {
+                if graph.selected.is_none() {
+                    graph.cycle_selection(0);
+                }
+                if graph
+                    .selected
+                    .is_none_or(|i| graph.simulation.graph.neighbors(i).is_empty())
+                {
+                    app.info("no linked nodes");
+                    return;
+                }
+                PickerKind::Connections
+            } else {
+                PickerKind::Graph
+            };
+            app.modal = Some(Modal::Picker(crate::modal::Picker::new(kind, Vec::new())));
+            actions::update_live(app);
+        }
+        KeyCode::Char('z') if !ctrl => {
+            if let Some(id) = graph
+                .selected_note()
+                .or(graph.local_root)
+                .or(app.active_note())
+            {
+                let root = app
+                    .graph
+                    .as_ref()
+                    .and_then(|g| g.local_root)
+                    .is_none()
+                    .then_some(id);
+                app.open_graph(root);
+                if let Some(view) = app.graph.as_mut() {
+                    view.selected = view.simulation.graph.node_of_note(id);
+                }
+            } else {
+                app.info("select a note first");
+            }
+        }
+        KeyCode::Char(ch @ ('[' | ']')) if !ctrl => {
+            if let Some(root) = graph.local_root {
+                let depth = &mut app.config.graph.local_depth;
+                let next = if ch == ']' {
+                    depth.saturating_add(1)
+                } else {
+                    depth.saturating_sub(1).max(1)
+                };
+                if next != *depth {
+                    *depth = next;
+                    app.open_graph(Some(root));
+                }
+            } else {
+                app.info("z opens a local graph for the selected note");
+            }
+        }
+        KeyCode::Char('o') if !ctrl => dispatch(app, Action::ToggleGraphOrphans),
         KeyCode::Char('L') => dispatch(app, Action::ToggleGraphLabels),
         KeyCode::Char('u') => dispatch(app, Action::ToggleGraphUnresolved),
         KeyCode::Char('t') => dispatch(app, Action::ToggleGraphTags),
@@ -1891,6 +1959,90 @@ mod binding_tests {
 
     fn press(app: &mut App, ch: char) {
         handle(app, KeyEvent::new(KeyCode::Char(ch), KeyModifiers::empty()));
+    }
+
+    #[test]
+    fn graph_search_and_link_traversal_leave_the_note_alone() {
+        let (_v, mut app) = graph_app();
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        press(&mut app, '/');
+        press(&mut app, 'b');
+        handle(&mut app, enter);
+        let b = app.index.resolve("B").unwrap();
+        let view = app.graph.as_ref().unwrap();
+        assert_eq!(view.selected_note(), Some(b));
+        assert_eq!(
+            view.center,
+            view.simulation.graph.nodes[view.selected.unwrap()].pos
+        );
+        press(&mut app, ' ');
+        let Some(Modal::Picker(p)) = &app.modal else {
+            panic!("connections")
+        };
+        assert_eq!(p.len(), 2);
+        assert!(p.visible().all(|(entry, _)| entry.label != "B"));
+        press(&mut app, 'c');
+        handle(&mut app, enter);
+        assert_eq!(
+            app.graph.as_ref().unwrap().selected_note(),
+            app.index.resolve("C")
+        );
+        assert_eq!(app.view, View::Graph);
+        assert!(app.tabs.is_empty());
+        handle(&mut app, enter);
+        assert_eq!(app.active_note(), app.index.resolve("C"));
+    }
+
+    #[test]
+    fn local_depth_and_refresh_track_a_note_across_id_changes() {
+        let v = TempVault::new("depth");
+        v.write("Hub.md", "[[Near]]");
+        v.write("Near.md", "[[Far]]");
+        v.write("Far.md", "");
+        v.write("Solo.md", "");
+        let mut app = App::new(v.vault(), Config::default()).unwrap();
+        app.config.graph.show_orphans = false;
+        app.open_graph(app.index.resolve("Solo"));
+        assert_eq!(app.graph.as_ref().unwrap().simulation.graph.nodes.len(), 1);
+        app.open_graph(app.index.resolve("Hub"));
+        assert_eq!(app.graph.as_ref().unwrap().simulation.graph.nodes.len(), 2);
+        press(&mut app, ']');
+        assert_eq!(app.graph.as_ref().unwrap().simulation.graph.nodes.len(), 3);
+        press(&mut app, '[');
+        v.write("AAA.md", "");
+        app.refresh();
+        let view = app.graph.as_ref().unwrap();
+        assert_eq!(view.local_root, app.index.resolve("Hub"));
+        assert_eq!(view.selected_note(), view.local_root);
+        assert_eq!(view.simulation.graph.nodes.len(), 2);
+        press(&mut app, 'z');
+        assert!(app.graph.as_ref().unwrap().local_root.is_none());
+        press(&mut app, 'z');
+        assert_eq!(
+            app.graph.as_ref().unwrap().local_root,
+            app.index.resolve("Hub")
+        );
+    }
+
+    #[test]
+    fn closing_chat_in_the_graph_cannot_type_into_the_hidden_editor() {
+        let (_v, mut app) = graph_app();
+        app.open_note(0);
+        app.active_mut().unwrap().mode = Mode::Editing;
+        let before = app.editor_mut().unwrap().text();
+        app.open_graph(None);
+        app.config.ui.show_chat = false;
+        dispatch(&mut app, Action::ToggleChat);
+        handle(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.focus, Focus::Graph);
+        press(&mut app, 'l');
+        dispatch(&mut app, Action::ToggleChat);
+        assert_eq!(app.focus, Focus::Graph);
+        dispatch(&mut app, Action::ToggleMode);
+        assert_eq!(app.view, View::Notes);
+        assert!(app.editing());
+        assert_eq!(app.editor_mut().unwrap().text(), before);
+        assert!(app.graph.is_none());
     }
 
     #[test]

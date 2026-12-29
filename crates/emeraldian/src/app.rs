@@ -107,6 +107,7 @@ pub struct Status {
 /// The graph view's simulation and viewport.
 pub struct GraphView {
     pub simulation: Simulation,
+    pub revision: u64,
     /// Node under the cursor.
     pub selected: Option<usize>,
     /// Center of the viewport in graph space.
@@ -123,6 +124,8 @@ pub struct GraphView {
     pub span: f32,
     /// Node currently held by the mouse.
     pub dragging: Option<usize>,
+    /// Capture the press, since the first drag event can be several cells away.
+    pub press: Option<(Vec2, Option<usize>)>,
 }
 
 /// Zoom limits. Below the lower bound the graph is a smudge; above the upper
@@ -134,6 +137,13 @@ pub const MAX_ZOOM: f32 = 20.0;
 const FIT_PADDING: f32 = 1.15;
 
 impl GraphView {
+    pub fn selected_note(&self) -> Option<NoteId> {
+        match self.simulation.graph.nodes.get(self.selected?)?.kind {
+            emeraldian_core::graph::NodeKind::Note(id) => Some(id),
+            _ => None,
+        }
+    }
+
     /// Frames the whole layout.
     ///
     /// The origin is not where the nodes end up — the layout drifts as it
@@ -276,6 +286,7 @@ pub enum Action {
     CycleSidePanel,
     OpenGraph,
     OpenLocalGraph,
+    FocusGraphNode(usize),
     OpenNotesView,
 
     // Modals
@@ -376,6 +387,8 @@ pub struct Regions {
     pub chat: Option<Rect>,
     /// The graph canvas with its coordinate bounds, for hit-testing nodes.
     pub graph: Option<(Rect, [f64; 2], [f64; 2])>,
+    /// The node or label actually drawn in each canvas cell, one-based.
+    pub graph_cells: Vec<usize>,
     /// The whole screen, which overlays are sized against.
     pub screen: Option<Rect>,
 }
@@ -427,6 +440,7 @@ pub struct App {
     pub regions: Regions,
     /// The overlay on top of everything, if any.
     pub modal: Option<crate::modal::Modal>,
+    pub completion: Option<Box<crate::wikilink::Completion>>,
     pub chat: Chat,
     /// API keys typed in rather than exported. Read once at startup, since it is
     /// only ever written by this app.
@@ -531,6 +545,7 @@ impl App {
             graph: None,
             regions: Regions::default(),
             modal: None,
+            completion: None,
             chat,
             auth: crate::auth::Auth::load(),
             lookup: crate::agent::Lookup::default(),
@@ -716,6 +731,13 @@ impl App {
     #[must_use]
     pub fn active_note(&self) -> Option<NoteId> {
         self.active().map(|t| t.note)
+    }
+
+    pub fn main_focus(&self) -> Focus {
+        match self.view {
+            View::Graph => Focus::Graph,
+            View::Notes => Focus::Note,
+        }
     }
 
     /// Whether the open note is being edited rather than read.
@@ -942,7 +964,10 @@ impl App {
 
     /// Opens the graph, optionally restricted to one note's neighborhood.
     pub fn open_graph(&mut self, local_root: Option<NoteId>) {
-        let mut graph = Graph::build(&self.index, &self.graph_options());
+        let mut options = self.graph_options();
+        // Keep an isolated local root even when the global graph hides orphans.
+        options.show_orphans |= local_root.is_some();
+        let mut graph = Graph::build(&self.index, &options);
 
         // The local graph is cut down to a graph of its own before anything is
         // laid out, so the neighbourhood settles into the pane it will be shown
@@ -962,26 +987,20 @@ impl App {
         simulation.run(200);
 
         let selected = local_root.and_then(|id| simulation.graph.node_of_note(id));
-        // Centre on the focused note if there is one, else on the middle of the
-        // laid-out graph — the origin is not where the nodes end up.
-        let center = selected
-            .and_then(|n| simulation.graph.nodes.get(n))
-            .map(|n| n.pos)
-            .unwrap_or_else(|| {
-                let (min_x, min_y, max_x, max_y) = simulation.graph.bounds();
-                Vec2::new((min_x + max_x) / 2.0, (min_y + max_y) / 2.0)
-            });
-
+        // A local root can sit at the edge of the layout. Fit the bounds
+        // initially so even a two-note neighbourhood shows both endpoints.
         let mut view = GraphView {
-            center,
+            revision: self.index.revision(),
+            center: Vec2::default(),
             simulation,
             selected,
             zoom: 1.0,
             local_root,
             span: 1.0,
             dragging: None,
+            press: None,
         };
-        view.refit_span();
+        view.fit();
 
         self.graph = Some(view);
         self.view = View::Graph;
@@ -990,19 +1009,25 @@ impl App {
 
     /// Rebuilds the graph in place, keeping the viewport.
     pub fn refresh_graph(&mut self) {
-        if self.graph.is_none() {
-            return;
+        if let Some(view) = &self.graph {
+            self.rebuild_graph(view.local_root, view.selected_note());
         }
-        let local_root = self.graph.as_ref().and_then(|g| g.local_root);
-        let (center, zoom) = self
-            .graph
-            .as_ref()
-            .map_or((Vec2::default(), 1.0), |g| (g.center, g.zoom));
-        self.open_graph(local_root);
-        if let Some(graph) = self.graph.as_mut() {
-            graph.center = center;
-            graph.zoom = zoom;
+    }
+
+    fn rebuild_graph(&mut self, root: Option<NoteId>, selected: Option<NoteId>) {
+        let Some(view) = &self.graph else { return };
+        let (center, zoom, focus) = (view.center, view.zoom, self.focus);
+        self.open_graph(root);
+        self.focus = focus;
+        if let Some(view) = self.graph.as_mut() {
+            if let Some(i) = selected.and_then(|id| view.simulation.graph.node_of_note(id)) {
+                view.selected = Some(i);
+            }
+            view.center = center;
+            view.zoom = zoom;
         }
+        // A live picker holds positions in the previous graph.
+        crate::actions::update_graph_picker(self);
     }
 
     // ---- vault -----------------------------------------------------------
@@ -1020,6 +1045,18 @@ impl App {
             .active_note()
             .and_then(|id| self.index.note(id).map(|n| n.meta.rel.clone()));
 
+        let root = self
+            .graph
+            .as_ref()
+            .and_then(|g| g.local_root)
+            .and_then(|id| self.index.note(id))
+            .map(|n| n.meta.rel.clone());
+        let selected = self
+            .graph
+            .as_ref()
+            .and_then(GraphView::selected_note)
+            .and_then(|id| self.index.note(id))
+            .map(|n| n.meta.rel.clone());
         if let Err(err) = self.index.rebuild() {
             self.error(format!("refresh failed: {err}"));
             return;
@@ -1048,9 +1085,10 @@ impl App {
         self.history.clear();
         self.forward.clear();
         self.explorer.rebuild(&self.index);
-        if self.graph.is_some() {
-            self.refresh_graph();
-        }
+        self.rebuild_graph(
+            root.and_then(|rel| self.index.id_of_rel(&rel)),
+            selected.and_then(|rel| self.index.id_of_rel(&rel)),
+        );
     }
 
     /// Switches to another vault, keeping settings and theme.

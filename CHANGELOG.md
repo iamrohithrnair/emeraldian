@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.5] — Unreleased
+
+### Added
+
+- Type `[[` to find notes by name, folder or alias as you write. Suggestions
+  also work for note embeds and headings, including unsaved headings in
+  the current note. Use the arrows to choose, Enter to accept or Esc to dismiss.
+- Find graph nodes with `/`, browse their connections with Space and use
+  `z` to switch between local and global views. Adjust local depth with `[`
+  and `]`. Drag empty space to pan or use the wheel to zoom at the pointer.
+
+### Fixed
+
+- Graph clicks now select the visible node or label. Selected nodes and
+  neighbours take priority when labels compete for space.
+- Scrolling the graph and closing the assistant leave the underlying editor
+  alone. Saving updates graph links, and refreshing keeps the correct local
+  note when files change position in the index.
+
 ## [0.10.4] — 2026-12-24
 
 ### Added
@@ -1027,6 +1046,7 @@ First release.
 - Unreadable vaults are reported clearly, including the macOS privacy
   permission that usually causes it.
 
+[0.10.5]: https://github.com/iamrohithrnair/emeraldian/compare/v0.10.4...HEAD
 [0.10.4]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.4
 [0.10.3]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.3
 [0.10.2]: https://github.com/iamrohithrnair/emeraldian/releases/tag/v0.10.2
