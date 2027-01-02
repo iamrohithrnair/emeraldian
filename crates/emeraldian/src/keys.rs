@@ -5,6 +5,8 @@
 //! `g`/`G` for top and bottom). Global bindings are checked first, then the
 //! focused pane gets what's left, so `Ctrl+P` opens the palette even mid-word.
 
+mod pairs;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::actions::{self, dispatch};
@@ -853,7 +855,9 @@ fn handle_editing(app: &mut App, key: KeyEvent) {
         KeyCode::Left if typing && mac && alt => editor.move_word_left(shift),
         KeyCode::Right if typing && mac && alt => editor.move_word_right(shift),
         KeyCode::Char(ch) if !ctrl => {
-            editor.insert_char(ch);
+            if !typing || !pairs::type_bracket(editor, ch) {
+                editor.insert_char(ch);
+            }
             if typing && ch == '[' {
                 crate::wikilink::open(app);
             }
@@ -865,7 +869,11 @@ fn handle_editing(app: &mut App, key: KeyEvent) {
         // Linux, and `⌥` with them on a Mac.
         KeyCode::Backspace if typing && (ctrl || (mac && alt)) => editor.delete_word_back(),
         KeyCode::Delete if typing && (ctrl || (mac && alt)) => editor.delete_word_forward(),
-        KeyCode::Backspace => editor.backspace(),
+        KeyCode::Backspace => {
+            if !typing || !key.modifiers.is_empty() || !pairs::remove_empty(editor) {
+                editor.backspace();
+            }
+        }
         KeyCode::Delete => editor.delete_forward(),
         KeyCode::Left if ctrl => editor.move_word_left(shift),
         KeyCode::Right if ctrl => editor.move_word_right(shift),
@@ -2632,6 +2640,74 @@ mod familiar_tests {
 
     fn other(app: &App) -> emeraldian_core::index::NoteId {
         app.index.id_of_rel("Other.md").expect("indexed")
+    }
+
+    #[test]
+    fn typing_nested_brackets_and_skipping_closers_in_both_modes() {
+        for vim in [false, true] {
+            let (_v, mut app) = editing("mac", "");
+            app.config.editor.vim = vim;
+            if vim {
+                type_str(&mut app, "i");
+            }
+            type_str(&mut app, "é({[");
+            assert_eq!(text(&mut app), "é({[]})\n");
+            assert_eq!(cursor(&mut app), (0, 4));
+            press(&mut app, KeyCode::Backspace, NONE);
+            assert_eq!(text(&mut app), "é({})\n");
+            assert_eq!(cursor(&mut app), (0, 3));
+            assert!(app.editor_mut().unwrap().undo());
+            assert_eq!(text(&mut app), "é({[]})\n");
+            assert_eq!(cursor(&mut app), (0, 4));
+            assert!(app.editor_mut().unwrap().redo());
+            type_str(&mut app, "字})");
+            assert_eq!(text(&mut app), "é({字})\n");
+            assert_eq!(cursor(&mut app), (0, 6));
+        }
+    }
+
+    #[test]
+    fn brackets_respect_literal_input_and_surrounding_text() {
+        let (_v, mut app) = editing("linux", "word end\n");
+        type_str(&mut app, "(");
+        assert_eq!(text(&mut app), "(word end\n");
+        goto(&mut app, 0, 5);
+        type_str(&mut app, "[");
+        assert_eq!(text(&mut app), "(word[] end\n");
+        assert!(app.editor_mut().unwrap().undo());
+        assert_eq!(cursor(&mut app), (0, 5));
+        type_str(&mut app, r"\[\\{");
+        assert_eq!(text(&mut app), "(word\\[\\\\{} end\n");
+        paste(&mut app, "[(");
+        assert_eq!(text(&mut app), "(word\\[\\\\{[(} end\n");
+    }
+
+    #[test]
+    fn typing_an_opener_wraps_a_multiline_selection_in_one_edit() {
+        let (_v, mut app) = editing("linux", "a中\nβc\n");
+        goto(&mut app, 1, 1);
+        app.editor_mut().unwrap().begin_selection();
+        app.editor_mut().unwrap().goto_extend(0, 1);
+        type_str(&mut app, "[");
+        assert_eq!(text(&mut app), "a[中\nβ]c\n");
+        assert_eq!(cursor(&mut app), (1, 2));
+        assert!(app.editor_mut().unwrap().undo());
+        assert_eq!(text(&mut app), "a中\nβc\n");
+        assert_eq!(cursor(&mut app), (0, 1));
+        assert!(app.editor_mut().unwrap().redo());
+        assert_eq!(text(&mut app), "a[中\nβ]c\n");
+    }
+
+    #[test]
+    fn brackets_in_tasks_and_markdown_links_are_not_doubled() {
+        let (_v, mut app) = editing("linux", "");
+        type_str(&mut app, "- [ ] ");
+        press(&mut app, KeyCode::Char('k'), KeyModifiers::CONTROL);
+        type_str(&mut app, "link]");
+        assert_eq!(cursor(&mut app), (0, 12));
+        press(&mut app, KeyCode::Right, NONE);
+        type_str(&mut app, "target)");
+        assert_eq!(text(&mut app), "- [ ] [link](target)\n");
     }
 
     #[test]

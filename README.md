@@ -181,6 +181,11 @@ word, `Ctrl+Backspace`/`Ctrl+Delete` delete one, and `Ctrl+Z` undoes, with
 `Ctrl+Y` or `Ctrl+Shift+Z` to redo. Readline's `Alt+B`, `Alt+F`, `Alt+D` and
 `Ctrl+U` work as they do in a shell.
 
+**Bracket pairs.** Type `(`, `[` or `{` to insert both brackets at the end of
+a line, before whitespace or inside another pair. Type the closing bracket to
+step over it. Backspace removes an empty pair. Typing an opening bracket
+around a selection wraps it. This also works in Vim Insert mode.
+
 **Wikilink autocomplete.** Type `[[` for a link or `![[` for an embed. Up to
 eight notes appear as you type. Matching ignores case and checks names, paths
 and aliases, so `[[prj` can find `Project`. Use `↑` or `↓` to choose and

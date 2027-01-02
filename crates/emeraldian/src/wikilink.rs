@@ -258,6 +258,20 @@ pub fn handle(app: &mut App, key: KeyEvent) -> bool {
             editor.backspace();
             popup.refresh(app);
         }
+        // Enter without a match still starts a line. Leave the closing
+        // brackets with the link instead of moving them onto the new line.
+        KeyCode::Enter if popup.rows.is_empty() || popup.selected.is_none() => {
+            if editor.lines()[popup.start.line]
+                .chars()
+                .skip(editor.cursor().col)
+                .take(2)
+                .eq("]]".chars())
+            {
+                editor.move_right(false);
+                editor.move_right(false);
+            }
+            return false;
+        }
         _ if popup.rows.is_empty() || key.modifiers != KeyModifiers::NONE => return false,
         KeyCode::Esc => return true,
         KeyCode::Down => {
@@ -336,7 +350,7 @@ mod tests {
         let (_v, mut app) = editing();
         type_text(&mut app, "[[");
         press(&mut app, KeyCode::Enter);
-        assert_eq!(text(&mut app), "[[\n");
+        assert_eq!(text(&mut app), "[[]]\n");
         type_text(&mut app, "[[");
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Enter);
@@ -350,7 +364,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(text(&mut app), "中 ![[Project]]");
         app.editor_mut().unwrap().undo();
-        assert_eq!(text(&mut app), "中 ![[PRJ");
+        assert_eq!(text(&mut app), "中 ![[PRJ]]");
     }
 
     #[test]
@@ -420,7 +434,7 @@ mod tests {
         assert!(app.completion.is_none());
         type_text(&mut app, "posed|future]] [[zzz");
         press(&mut app, KeyCode::Enter);
-        assert_eq!(text(&mut app), "[[proposed|future]] [[zzz\n");
+        assert_eq!(text(&mut app), "[[proposed|future]] [[zzz]]\n");
     }
 
     #[test]
@@ -429,6 +443,9 @@ mod tests {
         for s in ["\\[[", "`[[", "```", "[["] {
             type_text(&mut app, s);
             assert!(app.completion.is_none());
+            // In code, typing brackets still makes pairs. Finish the line
+            // after them so the next fence delimiter occupies its own line.
+            app.editor_mut().unwrap().move_line_end(false);
             press(&mut app, KeyCode::Enter);
         }
         type_text(&mut app, "```");
