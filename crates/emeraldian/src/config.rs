@@ -134,8 +134,10 @@ pub struct EditorConfig {
     pub new_note_folder: String,
     /// Folder daily notes live in.
     pub daily_folder: String,
-    /// `chrono`-free date format for daily notes: `%Y`, `%m`, `%d` only.
+    /// Date format for daily notes: `%Y`, `%m`, `%d` only.
     pub daily_format: String,
+    /// "local" for the host clock, or an IANA name such as "Asia/Kolkata".
+    pub daily_timezone: String,
 }
 
 impl Default for EditorConfig {
@@ -149,6 +151,7 @@ impl Default for EditorConfig {
             new_note_folder: String::new(),
             daily_folder: "Daily".into(),
             daily_format: "%Y-%m-%d".into(),
+            daily_timezone: "local".into(),
         }
     }
 }

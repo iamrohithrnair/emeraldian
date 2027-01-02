@@ -1131,23 +1131,37 @@ impl App {
         }
     }
 
-    /// Today's daily note, created if needed.
-    pub fn daily_note_name(&self) -> String {
-        let name = format_date(&self.config.editor.daily_format);
-        let folder = self.config.editor.daily_folder.trim_matches('/');
-        if folder.is_empty() {
+    /// Resolve the date on each invocation, even for sessions open past midnight.
+    pub fn daily_note_name(&self) -> Result<String, String> {
+        self.daily_note_at(jiff::Timestamp::now())
+    }
+
+    fn daily_note_at(&self, now: jiff::Timestamp) -> Result<String, String> {
+        use jiff::tz::TimeZone;
+
+        let editor = &self.config.editor;
+        let zone = editor.daily_timezone.trim();
+        let tz = if zone.eq_ignore_ascii_case("local") {
+            TimeZone::try_system()
+        } else {
+            TimeZone::get(zone)
+        }
+        .map_err(|_| format!("Cannot resolve editor.daily_timezone = {zone:?}. Use local, UTC or an IANA zone such as Asia/Kolkata."))?;
+        let date = tz.to_datetime(now).date();
+        let name = editor
+            .daily_format
+            .replace("%Y", &format!("{:04}", date.year()))
+            .replace("%m", &format!("{:02}", date.month()))
+            .replace("%d", &format!("{:02}", date.day()));
+        let folder = editor.daily_folder.trim_matches('/');
+        Ok(if folder.is_empty() {
             name
         } else {
             format!("{folder}/{name}")
-        }
+        })
     }
 }
 
-/// Formats today's date, supporting the `%Y`/`%m`/`%d` placeholders that cover
-/// every daily-note format in practice.
-///
-/// Computed from the system clock with a plain civil-date conversion rather
-/// than pulling in a date library for three substitutions.
 /// How long to spend reading notes before looking for a key again, while a
 /// vault is being read. Short enough that typing never feels it.
 const INDEX_SLICE: Duration = Duration::from_millis(8);
@@ -1164,32 +1178,6 @@ fn scan_options(vault: &Vault, config: &Config) -> ScanOptions {
         skip_project_folders: !vault.is_initialized(),
         ..Default::default()
     }
-}
-
-fn format_date(format: &str) -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let (year, month, day) = civil_from_days((secs / 86_400) as i64);
-    format
-        .replace("%Y", &format!("{year:04}"))
-        .replace("%m", &format!("{month:02}"))
-        .replace("%d", &format!("{day:02}"))
-}
-
-/// Days since the Unix epoch to a civil date (Howard Hinnant's algorithm).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 #[cfg(test)]
@@ -1659,7 +1647,8 @@ mod tests {
     fn daily_note_name_uses_the_configured_folder_and_format() {
         let vault = sample();
         let app = app(&vault);
-        let name = app.daily_note_name();
+        assert_eq!(app.config.editor.daily_timezone, "local");
+        let name = app.daily_note_name().unwrap();
 
         assert!(name.starts_with("Daily/"));
         // `Daily/YYYY-MM-DD`
@@ -1668,9 +1657,53 @@ mod tests {
 
     #[test]
     fn civil_dates_match_known_values() {
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(civil_from_days(19_723), (2024, 1, 1));
-        // A leap day, which is where naive date math usually breaks.
-        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+        let vault = sample();
+        let mut app = app(&vault);
+        app.config.editor.daily_timezone = "UTC".into();
+        app.config.editor.daily_folder.clear();
+        for day in ["1970-01-01", "2024-01-01", "2024-02-29"] {
+            let now = format!("{day}T00:00:00Z").parse().unwrap();
+            assert_eq!(app.daily_note_at(now).unwrap(), day);
+        }
+    }
+
+    #[test]
+    fn kolkata_midnight_changes_the_month_subfolder_and_date_together() {
+        let vault = sample();
+        let mut app = app(&vault);
+        app.config.editor.daily_timezone = "Asia/Kolkata".into();
+        app.config.editor.daily_folder = "/Daily notes/".into();
+        app.config.editor.daily_format = "%Y%m/%Y-%m-%d".into();
+        for (utc, expected) in [
+            ("2026-12-31T18:29:59Z", "Daily notes/202612/2026-12-31"),
+            ("2026-12-31T18:30:00Z", "Daily notes/202701/2027-01-01"),
+            ("2028-02-28T18:30:00Z", "Daily notes/202802/2028-02-29"),
+        ] {
+            assert_eq!(app.daily_note_at(utc.parse().unwrap()).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn named_zone_tracks_daylight_saving() {
+        let vault = sample();
+        let mut app = app(&vault);
+        app.config.editor.daily_timezone = "America/New_York".into();
+        for (utc, expected) in [
+            ("2027-01-02T04:30:00Z", "Daily/2027-01-01"),
+            ("2027-07-02T04:30:00Z", "Daily/2027-07-02"),
+        ] {
+            assert_eq!(app.daily_note_at(utc.parse().unwrap()).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn bad_timezone_reports_an_error_without_writing_a_note() {
+        let vault = sample();
+        let mut app = app(&vault);
+        app.config.editor.daily_timezone = "Mars/Unknown".into();
+        crate::actions::dispatch(&mut app, Action::DailyNote);
+        assert!(app.status.is_error);
+        assert!(app.status.text.contains("daily_timezone"));
+        assert!(!app.index.vault.path.join("Daily").exists());
     }
 }

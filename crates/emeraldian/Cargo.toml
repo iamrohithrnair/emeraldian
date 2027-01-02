@@ -30,6 +30,7 @@ tempfile.workspace = true
 unicode-width.workspace = true
 unicode-segmentation.workspace = true
 serde_json.workspace = true
+jiff.workspace = true
 
 # Asking the terminal questions with a deadline: poll, termios, the window
 # size. Already in the tree through crossterm.

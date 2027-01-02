@@ -268,8 +268,7 @@ fn expand_home(path: PathBuf) -> PathBuf {
 
 fn apply_startup_args(app: &mut App, args: &Args) {
     if args.daily {
-        let name = app.daily_note_name();
-        app.open_or_create(&name);
+        actions::dispatch(app, Action::DailyNote);
     }
     if let Some(note) = &args.note {
         app.open_or_create(note);

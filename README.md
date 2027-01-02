@@ -636,6 +636,22 @@ toggled rather than when settings are saved:
 vim = false               # F4, /vim on, or :set vim
 ```
 
+Daily notes switch at midnight in the host's local timezone. Set
+`daily_timezone` in the existing `[editor]` section to pin the date to an
+IANA zone when travelling or using SSH. Use `"local"` for the host clock or
+`"UTC"` for the earlier behavior. Both `--daily` and `Ctrl+D` use this setting.
+An unknown zone reports an error without creating a note.
+
+```toml
+[editor]
+daily_timezone = "Asia/Kolkata"
+daily_folder = "Daily notes"
+daily_format = "%Y%m/%Y-%m-%d"
+```
+
+The folder is literal. The example puts the year and month in the date
+format so the subfolder and filename change together.
+
 Whose keyboard shortcuts to follow is under `[ui]`. `auto` follows the machine
 Emeraldian runs on, which is right unless you reach it over SSH from a
 different kind of computer:

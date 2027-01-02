@@ -2591,7 +2591,7 @@ mod tests {
         );
         assert!(
             app.index
-                .id_of_rel(&format!("{}.md", app.daily_note_name()))
+                .id_of_rel(&format!("{}.md", app.daily_note_name().unwrap()))
                 .is_some()
                 || app.active_note().is_some(),
             "Ctrl+D still opens the daily note"

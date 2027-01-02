@@ -370,10 +370,10 @@ pub fn dispatch(app: &mut App, action: Action) {
                 app.error("open a note in editing mode first");
             }
         }
-        Action::DailyNote => {
-            let name = app.daily_note_name();
-            app.open_or_create(&name);
-        }
+        Action::DailyNote => match app.daily_note_name() {
+            Ok(name) => app.open_or_create(&name),
+            Err(message) => app.error(message),
+        },
         Action::Save => {
             if let Some(index) = app.active_tab {
                 app.save_tab(index);

@@ -25,6 +25,7 @@ emeraldian-agent = { path = "crates/emeraldian-agent", version = "0.10.6" }
 
 ratatui = "0.30"
 crossterm = "0.29"
+jiff = "0.2"
 # Kitty, iTerm2 and sixel with a halfblocks fallback. Default features are off
 # to keep the optional C bindings (libchafa, libsixel) out of the build, so the
 # binary stays pure Rust and cross-compiles.
