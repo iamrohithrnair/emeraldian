@@ -1979,6 +1979,19 @@ mod tests {
     }
 
     #[test]
+    fn o_and_dd_renumber_the_list_and_keep_the_original_register() {
+        let (_v, mut app) = app("1. A\n2. B\n3. C\n");
+        type_str(&mut app, "oMiddle");
+        esc(&mut app);
+        assert_eq!(text(&mut app), "1. A\n2. Middle\n3. B\n4. C\n");
+        type_str(&mut app, "dd");
+        assert_eq!(text(&mut app), "1. A\n2. B\n3. C\n");
+        assert_eq!(app.vim.register.text, "2. Middle\n");
+        press(&mut app, 'u');
+        assert_eq!(text(&mut app), "1. A\n2. Middle\n3. B\n4. C\n");
+    }
+
+    #[test]
     fn a_note_opens_in_normal_mode_where_letters_are_commands() {
         let (_v, mut app) = app("hello\nworld\n");
         assert_eq!(app.vim.mode, VimMode::Normal);

@@ -170,6 +170,11 @@ full list in the app.
 | `h` / `l`, `0` / `$` | While reading, pan a table, code block or diagram too wide for the pane; `‹` and `›` mark the edges with more beyond |
 | `y` / `Y` | While reading, copy the diagram nearest the top of the pane as a picture / as text |
 
+**Ordered lists.** Inserting, deleting or joining an item adjusts the
+following numbers at the same indentation. Both `1.` and `1)` work.
+Numbering stops at a gap or a new block. Lists written entirely with
+`1.` keep that style. Pasting a block leaves its numbering as typed.
+
 In the editor: `↑`/`↓`, `Home` and `End` follow the rows on screen, so a wrapped
 paragraph moves through a line at a time as it looks rather than as it is stored.
 `Enter` carries a list marker onto the next line and ends the list when you press

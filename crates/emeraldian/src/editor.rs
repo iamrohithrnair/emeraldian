@@ -13,6 +13,8 @@
 //! stays the plain line-oriented model everything else parses and indexes, and
 //! only the parts that draw or move the cursor need to know how it was wrapped.
 
+mod ordered_lists;
+
 use unicode_width::UnicodeWidthChar;
 
 /// Display columns a character occupies.
@@ -840,7 +842,11 @@ impl Editor {
             .chars()
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect();
-        let marker = marker(&line[indent.len()..]);
+        let rest = &line[indent.len()..];
+        let marker = match ordered_lists::Marker::parse(rest) {
+            Some(item) => item.enter(&mut self.lines, self.cursor.line, self.cursor.col, &indent),
+            None => marker(rest),
+        };
 
         // An item with only a marker on it: clear the line rather than adding
         // another empty one below.
@@ -875,7 +881,7 @@ impl Editor {
             return;
         }
         let line = &self.lines[self.cursor.line];
-        let in_list = marker(line.trim_start()).is_some();
+        let in_list = marker_len(line.trim_start()).is_some();
         if in_list || self.selection().is_some() {
             self.indent(true);
         } else {
@@ -924,8 +930,7 @@ impl Editor {
 
     pub fn backspace(&mut self) {
         if self.selection().is_some() {
-            self.push_undo(EditKind::Delete);
-            self.delete_selection_inner();
+            self.delete_selection();
             return;
         }
         if self.cursor.line == 0 && self.cursor.col == 0 {
@@ -951,6 +956,7 @@ impl Editor {
             self.lines[self.cursor.line] = kept;
             self.cursor.col = start;
         } else {
+            ordered_lists::joining(&mut self.lines, self.cursor.line - 1);
             let current = self.lines.remove(self.cursor.line);
             self.cursor.line -= 1;
             self.cursor.col = self.line_len(self.cursor.line);
@@ -962,8 +968,7 @@ impl Editor {
 
     pub fn delete_forward(&mut self) {
         if self.selection().is_some() {
-            self.push_undo(EditKind::Delete);
-            self.delete_selection_inner();
+            self.delete_selection();
             return;
         }
         let len = self.line_len(self.cursor.line);
@@ -980,6 +985,7 @@ impl Editor {
                 .collect();
             self.lines[self.cursor.line] = kept;
         } else {
+            ordered_lists::joining(&mut self.lines, self.cursor.line);
             let next = self.lines.remove(self.cursor.line + 1);
             self.lines[self.cursor.line].push_str(&next);
         }
@@ -993,6 +999,7 @@ impl Editor {
 
         let first = start.line;
         let last = end.line.min(self.lines.len() - 1);
+        ordered_lists::deleting(&mut self.lines, first, last + 1);
         self.lines.drain(first..=last);
         if self.lines.is_empty() {
             self.lines.push(String::new());
@@ -1070,6 +1077,7 @@ impl Editor {
         let first = first.min(self.lines.len().saturating_sub(1));
         let last = (first + count.max(1) - 1).min(self.lines.len() - 1);
 
+        ordered_lists::deleting(&mut self.lines, first, last + 1);
         let taken: Vec<String> = self.lines.drain(first..=last).collect();
         if self.lines.is_empty() {
             self.lines.push(String::new());
@@ -1180,8 +1188,11 @@ impl Editor {
     }
 
     pub fn delete_selection(&mut self) {
-        if self.selection().is_some() {
+        if let Some((start, end)) = self.selection() {
             self.push_undo(EditKind::Delete);
+            if start.col == 0 && end.col == 0 {
+                ordered_lists::deleting(&mut self.lines, start.line, end.line);
+            }
             self.delete_selection_inner();
         }
     }
@@ -1910,6 +1921,7 @@ impl Editor {
             if self.cursor.line + 1 >= self.lines.len() {
                 break;
             }
+            ordered_lists::joining(&mut self.lines, self.cursor.line);
             let next = self.lines.remove(self.cursor.line + 1);
             let trimmed = next.trim_start();
             let current = self.lines[self.cursor.line].trim_end().to_string();
@@ -2070,12 +2082,7 @@ struct Continuation {
     next: String,
 }
 
-/// Reads the list marker at the start of `rest`, which must already have its
-/// indentation stripped.
-///
-/// One place knows what a marker looks like, and three things ask it: how far
-/// to indent a wrapped row, what `Enter` should carry down, and whether `Tab`
-/// means "nest this item" or "insert a tab".
+/// Bullet, task or quote marker after stripping indentation.
 fn marker(rest: &str) -> Option<Continuation> {
     let bytes = rest.as_bytes();
     let bullet = matches!(bytes.first(), Some(b'-' | b'*' | b'+')) && bytes.get(1) == Some(&b' ');
@@ -2100,19 +2107,6 @@ fn marker(rest: &str) -> Option<Continuation> {
         });
     }
 
-    // `1. ` or `1) `, continuing with the next number.
-    let digits = rest.chars().take_while(char::is_ascii_digit).count();
-    if digits > 0
-        && matches!(bytes.get(digits), Some(b'.' | b')'))
-        && bytes.get(digits + 1) == Some(&b' ')
-    {
-        let number: u64 = rest[..digits].parse().unwrap_or(0);
-        return Some(Continuation {
-            len: digits + 2,
-            next: format!("{}{} ", number + 1, &rest[digits..=digits]),
-        });
-    }
-
     // Every level of a `> > ` quote, repeated verbatim.
     let quote = rest
         .bytes()
@@ -2130,7 +2124,9 @@ fn marker(rest: &str) -> Option<Continuation> {
 
 /// Bytes of the list marker at the start of `rest`, if any.
 fn marker_len(rest: &str) -> Option<usize> {
-    marker(rest).map(|marker| marker.len)
+    ordered_lists::Marker::parse(rest)
+        .map(ordered_lists::Marker::len)
+        .or_else(|| marker(rest).map(|marker| marker.len))
 }
 
 fn split_lines(text: &str) -> Vec<String> {

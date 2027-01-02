@@ -111,6 +111,17 @@ fn mask_inline_code(line: &str) -> String {
     out
 }
 
+/// Whether the next line is inside a fenced block, using the same rules
+/// as the vault index.
+#[must_use]
+pub fn in_fenced_code(previous: &[String]) -> bool {
+    let mut fence = FenceState::default();
+    for line in previous {
+        fence.accept(line);
+    }
+    fence.open.is_some()
+}
+
 /// Check a freshly typed opener using the same code and escape rules as indexing.
 #[must_use]
 pub fn wiki_opener(lines: &[String], line: usize, prefix: &str) -> bool {
