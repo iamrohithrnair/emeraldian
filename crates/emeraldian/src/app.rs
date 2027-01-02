@@ -253,6 +253,7 @@ pub enum Action {
     // Notes
     NewNote,
     InsertWikiLink,
+    RenumberList,
     NewFolder,
     DailyNote,
     Save,

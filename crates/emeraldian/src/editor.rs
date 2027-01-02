@@ -894,6 +894,10 @@ impl Editor {
         self.push_undo(EditKind::Structural);
         let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
 
+        let old_indent: String = self.lines[start.line]
+            .chars()
+            .take_while(|c| matches!(c, ' ' | '\t'))
+            .collect();
         let step = if self.expand_tabs {
             " ".repeat(self.tab_width)
         } else {
@@ -923,6 +927,13 @@ impl Editor {
         } else {
             self.cursor.col.saturating_sub(moved)
         };
+        ordered_lists::reindent(
+            &mut self.lines,
+            start.line,
+            end.line,
+            &old_indent,
+            &mut self.cursor,
+        );
         self.desired_col = None;
         self.selection_anchor = None;
         self.touch();

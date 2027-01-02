@@ -2060,6 +2060,27 @@ mod tests {
     }
 
     #[test]
+    fn nested_list_keys_resume_the_parent_number_in_vim() {
+        let (_v, mut app) = app("1. A\n2. B\n");
+        type_str(&mut app, "GA");
+        let key = |app: &mut App, code, modifiers| {
+            crate::keys::handle(app, KeyEvent::new(code, modifiers))
+        };
+        key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        key(&mut app, KeyCode::Tab, KeyModifiers::NONE);
+        type_str(&mut app, "C");
+        key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        key(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
+        type_str(&mut app, "D");
+        esc(&mut app);
+        assert_eq!(text(&mut app), "1. A\n2. B\n    1. C\n3. D\n");
+        type_str(&mut app, ">>");
+        assert_eq!(text(&mut app), "1. A\n2. B\n    1. C\n    2. D\n");
+        type_str(&mut app, "<<");
+        assert_eq!(text(&mut app), "1. A\n2. B\n    1. C\n3. D\n");
+    }
+
+    #[test]
     fn tab_nests_a_list_item_while_inserting() {
         let (_v, mut app) = app("- item\n");
         press(&mut app, 'A');

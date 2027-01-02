@@ -58,6 +58,7 @@ pub fn commands() -> Vec<Entry> {
         Entry::new("Assistant: set API key", "/key", Action::PromptApiKey),
         Entry::new("Toggle ribbon", "", Action::ToggleRibbon),
         Entry::new("Toggle shortcut hints", "", Action::ToggleHints),
+        Entry::new("Renumber ordered list", "", Action::RenumberList),
         Entry::new("Change sort order", "s", Action::CycleSortOrder),
         Entry::new("Toggle line numbers", "", Action::ToggleLineNumbers),
         Entry::new("Toggle vim mode", "F4", Action::ToggleVimMode),
@@ -349,6 +350,17 @@ pub fn dispatch(app: &mut App, action: Action) {
                 String::new(),
                 PromptIntent::NewFolder,
             )));
+        }
+        Action::RenumberList => {
+            if !app.editing() {
+                app.error("open a note in editing mode first");
+            } else {
+                match app.editor_mut().and_then(|editor| editor.renumber_list()) {
+                    Some(0) => app.info("list already numbered"),
+                    Some(n) => app.info(format!("updated {n} list markers")),
+                    None => app.error("place the cursor on an ordered list item"),
+                }
+            }
         }
         Action::InsertWikiLink => {
             // With text selected this wraps it, which is how you turn a phrase

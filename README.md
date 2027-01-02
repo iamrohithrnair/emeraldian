@@ -172,8 +172,14 @@ full list in the app.
 
 **Ordered lists.** Inserting, deleting or joining an item adjusts the
 following numbers at the same indentation. Both `1.` and `1)` work.
+Use `Tab` after Enter to start a sublist at 1 and `Shift+Tab` to resume
+the parent sequence. Vim `>>` and `<<` work the same way.
 Numbering stops at a gap or a new block. Lists written entirely with
 `1.` keep that style. Pasting a block leaves its numbering as typed.
+To fix an existing list, put the cursor on an item while editing and choose
+**Renumber ordered list** from `Ctrl+P`. This resets gaps in the contiguous
+block of numbered lines with the same delimiter. It preserves the first
+number and starts each nested list at 1. Undo reverses the entire change.
 
 In the editor: `↑`/`↓`, `Home` and `End` follow the rows on screen, so a wrapped
 paragraph moves through a line at a time as it looks rather than as it is stored.
